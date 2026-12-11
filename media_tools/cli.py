@@ -20,6 +20,8 @@ Voorbeelden::
     media-id query serie "Doctor Who" --jaar 2005 --afleveringen --seizoen 1  (direct seizoen 1)
     media-id query seizoenen --tvdb 81189 --volgorde dvd
     media-id query afleveringen --imdb tt0903747 --seizoen 1
+    media-id scan films --max 20                            (mappen uit config.json; alleen-lezen)
+    media-id scan films --pad "\\\\RASNAS\\Films-on-RasNas12" --csv films.csv
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ from media_tools.domain.models import (
     normalize_imdb_id,
 )
 from media_tools.domain.titles import format_title_year
+from media_tools.infrastructure.config.app_config import ConfigError, default_config_path, load_app_config, write_config_template
 from media_tools.infrastructure.config.credentials import (
     CredentialsError,
     default_secrets_path,
@@ -83,8 +86,17 @@ def _parser() -> argparse.ArgumentParser:
     st = sub.add_parser("status", help="controleer per provider of de sleutel werkt")
     st.add_argument("--json", action="store_true")
 
-    cfg = sub.add_parser("config", help="sleutelbestand beheren")
-    cfg.add_argument("actie", choices=["pad", "init", "toon"], help="pad: toon locatie; init: maak leeg bestand; toon: welke sleutels zijn ingevuld")
+    cfg = sub.add_parser("config", help="sleutelbestand (secrets.json) en instellingen (config.json) beheren")
+    cfg.add_argument("actie", choices=["pad", "init", "toon"],
+                     help="pad: toon locaties; init: maak lege bestanden aan (overschrijft nooit); toon: ingevulde sleutels en mediapaden")
+
+    sc = sub.add_parser("scan", help="scan mediamappen (alleen-lezen) en zoek per map de ID's")
+    sc.add_argument("soort", choices=["films", "3d"], help="welke paden uit config.json")
+    sc.add_argument("--pad", action="append", help="scan dit pad in plaats van de paden uit config.json (mag vaker)")
+    sc.add_argument("--max", type=int, help="identificeer alleen de eerste N mappen (handig om te testen)")
+    sc.add_argument("--diepte", type=int, default=2, help="hoe diep groeperingsmappen (zonder jaartal) worden doorzocht (standaard 2)")
+    sc.add_argument("--csv", help="schrijf de tabel ook naar dit CSV-bestand (puntkomma's, opent in Excel)")
+    sc.add_argument("--json", action="store_true", help="uitvoer als JSON")
 
     ctl = sub.add_parser("controle", help="live controle van een vaste lijst lastige titels")
     ctl.add_argument("soort", choices=["series", "specials"], help="series: identificatie van lastige series; specials: echte specials vs extra's in seizoen 0")
@@ -647,6 +659,30 @@ def run_query(args: argparse.Namespace, service: MetadataQueryService, out: Text
     return 0 if any(r.ok for r in results.values()) else 1
 
 
+def _config_command(action: str, secrets_path, config_path, out: TextIO) -> int:
+    if action == "pad":
+        print(f"Sleutels:     {secrets_path}", file=out)
+        print(f"Instellingen: {config_path}", file=out)
+        return 0
+    if action == "init":
+        for target, created in ((secrets_path, write_template(secrets_path)), (config_path, write_config_template(config_path))):
+            print(f"{'Aangemaakt' if created else 'Bestaat al (niet overschreven)'}: {target}", file=out)
+        return 0
+    try:
+        summary = load_credentials(secrets_path).summary()
+        config = load_app_config(config_path)
+    except (CredentialsError, ConfigError) as exc:
+        print(f"Fout: {exc}", file=sys.stderr)
+        return 2
+    for key, filled in summary.items():
+        print(f"{key:14} {'ingevuld' if filled else '-'}", file=out)
+    print(f"\nMediapaden ({config_path}{'' if config_path.exists() else ', bestaat nog niet'}):", file=out)
+    for kind in sorted(set(config.media) | {"films", "3d", "series"}):
+        paths = config.paths(kind)
+        print(f"  {kind:8} {', '.join(paths) if paths else '-'}", file=out)
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -667,21 +703,24 @@ def main(
         return 0
 
     path = default_secrets_path()
+    config_path = default_config_path()
     if args.cmd == "config":
-        if args.actie == "pad":
-            print(path, file=out)
-        elif args.actie == "init":
-            created = write_template(path)
-            print(f"{'Aangemaakt' if created else 'Bestaat al (niet overschreven)'}: {path}", file=out)
+        return _config_command(args.actie, path, config_path, out)
+
+    scan_paths: list[str] = []
+    if args.cmd == "scan":
+        if args.pad:
+            scan_paths = list(args.pad)
         else:
             try:
-                summary = load_credentials(path).summary()
-            except CredentialsError as exc:
+                scan_paths = list(load_app_config(config_path).paths(args.soort))
+            except ConfigError as exc:
                 print(f"Fout: {exc}", file=sys.stderr)
                 return 2
-            for key, filled in summary.items():
-                print(f"{key:14} {'ingevuld' if filled else '-'}", file=out)
-        return 0
+        if not scan_paths:
+            print(f"Fout: geen paden voor '{args.soort}'. Vul media.{args.soort} in {config_path} "
+                  "(maak het bestand aan met 'media-id config init') of geef --pad.", file=sys.stderr)
+            return 2
 
     if service is None:
         try:
@@ -692,6 +731,11 @@ def main(
         from media_tools.app import build_query_service
 
         service = build_query_service(credentials)
+
+    if args.cmd == "scan":
+        from media_tools.cli_scan import run_scan
+
+        return run_scan(args, scan_paths, service, out)
 
     if args.cmd == "controle":
         from pathlib import Path
