@@ -116,3 +116,14 @@ def test_serie_krijgt_tvdb_en_imdb():
     result = IdentificationService(fast_service(KEYS, t)).identify(MediaKind.SERIES, "Breaking Bad", 2008)
     assert result.ids == ProviderIds(imdb="tt0903747", tmdb=1396, tvdb=81189)
     assert all(result.details[p].ok for p in ProviderName)
+
+
+def test_keuzelijst_bevat_vervolgdelen_maar_kiest_ze_nooit_zelf():
+    cands = (cand("Dune", 1984, 841), cand("Dune", 2021, 438631), cand("Dune: Part Two", 2024, 693134),
+             cand("Dune: Part Three", 2026, 1170608), cand("Dunkirk", 2017, 374720), cand("Children of Dune", 2003, 9))
+    choice = choose_candidate(cands, "Dune", None)
+    assert choice.chosen is None
+    assert {c.ids.tmdb for c in choice.options} == {841, 438631, 693134, 1170608}
+    # met jaar: alleen een gelijke titel wordt automatisch gekozen, geen vervolgdeel
+    assert choose_candidate(cands, "Dune", 2024).chosen is None
+    assert choose_candidate(cands, "Dune: Part Two", 2024).chosen.ids.tmdb == 693134

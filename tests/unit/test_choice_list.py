@@ -53,8 +53,8 @@ def test_keuzelijst_met_nummers_jaren_en_ids():
     lines = [line for line in text.splitlines() if "  Doctor Who  " in line]
     assert lines[0].split()[:2] == ["1", "Doctor"] and "1963  tt0056751        121    76107  tmdb" in lines[0]
     assert lines[1].split()[:2] == ["2", "Doctor"] and "2005  tt0436992      57243    78804  tmdb" in lines[1]
-    assert "Confidential" not in text  # andere titel hoort niet in de lijst
-    assert asked and "1-2" in asked[0]
+    assert "Doctor Who Confidential" in text  # titels die op de zoekterm voortbouwen staan erbij
+    assert asked and "1-3" in asked[0]
     assert code == 0
     assert "Gevonden: Doctor Who (2005)" in text
     assert "imdb=tt0436992 tmdb=57243 tvdb=78804" in text
@@ -97,3 +97,25 @@ def test_kies_toont_altijd_lijst():
     code, text, asked = run(["query", "serie", "Doctor Who", "--jaar", "2005", "--kies"], answers=["1"])
     assert "Meerdere kandidaten" in text and len(asked) == 1
     assert "Gevonden: Doctor Who (2005)" in text
+
+
+def test_jaar_niet_dubbel_bij_tvdb_titel():
+    from media_tools.cli import _line
+    from media_tools.domain.models import ProviderIds, ProviderName, SeriesRecord
+
+    record = SeriesRecord(ProviderName.TVDB, "Doctor Who (2005)", 2005, ProviderIds(tvdb=78804))
+    assert _line(record).startswith("Doctor Who (2005)  tvdb=78804")
+    other = SeriesRecord(ProviderName.TVDB, "Shameless (US)", 2011, ProviderIds(tvdb=161511))
+    assert _line(other).startswith("Shameless (US) (2011)")
+
+
+def test_gevonden_regel_zonder_dubbel_jaar():
+    tvdb_only = Credentials(tvdb_api_key="v")
+    t = (FakeTransport()
+         .add("POST", "/v4/login", resp(200, {"data": {"token": "T"}}))
+         .add("GET", "/v4/search", resp(200, {"data": [{"tvdb_id": "78804", "name": "Doctor Who (2005)", "year": "2005"}]}))
+         .add("GET", "/v4/series/78804/extended", resp(200, {"data": {"id": 78804, "name": "Doctor Who (2005)", "year": "2005", "seasons": []}})))
+    out = io.StringIO()
+    main(["query", "serie", "Doctor Who", "--jaar", "2005"], service=fast_service(tvdb_only, t), out=out)
+    assert "Gevonden: Doctor Who (2005)\n" in out.getvalue()
+    assert "(2005) (2005)" not in out.getvalue()

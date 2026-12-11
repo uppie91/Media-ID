@@ -10,6 +10,7 @@ from typing import Any, TextIO
 
 from media_tools.application.services.identification_service import Identification, IdentificationService
 from media_tools.domain.models import LookupStatus, MediaKind
+from media_tools.domain.titles import format_title_year
 
 
 def load_cases(path: Path | None = None) -> list[dict[str, Any]]:
@@ -31,7 +32,7 @@ def evaluate(case: dict[str, Any], result: Identification) -> CaseOutcome:
     problems: list[str] = []
     if expected.get("geen_keuze"):
         if result.chosen is not None:
-            problems.append(f"koos zelf '{result.chosen.title} ({result.chosen.year})', terwijl dat niet eenduidig is")
+            problems.append(f"koos zelf '{format_title_year(result.chosen.title, result.chosen.year)}', terwijl dat niet eenduidig is")
     else:
         if result.status is not LookupStatus.FOUND:
             problems.append("niet geïdentificeerd")
@@ -59,7 +60,7 @@ def run_series_check(service, out: TextIO, path: Path | None = None, verbose: bo
         counts[outcome.verdict] = counts.get(outcome.verdict, 0) + 1
         label = f"{case['titel']}" + (f" ({case['jaar']})" if case.get("jaar") else "")
         ids = result.ids
-        found = f"{result.chosen.title} ({result.chosen.year})" if result.chosen else "-"
+        found = format_title_year(result.chosen.title, result.chosen.year) if result.chosen else "-"
         print(f"[{outcome.verdict:6}] {label:45} -> {found}", file=out)
         print(f"          imdb={ids.imdb} tmdb={ids.tmdb} tvdb={ids.tvdb}   reden: {case.get('reden', '')}", file=out)
         statuses = "  ".join(f"{p.value}:{r.status.value}" for p, r in (result.details or result.searches).items())
@@ -70,7 +71,7 @@ def run_series_check(service, out: TextIO, path: Path | None = None, verbose: bo
             for note in result.notes:
                 print(f"          - {note}", file=out)
             for option in result.options[:5]:
-                print(f"          ? kandidaat [{option.provider.value}] {option.title} ({option.year})", file=out)
+                print(f"          ? kandidaat [{option.provider.value}] {format_title_year(option.title, option.year)}", file=out)
     summary = ", ".join(f"{v}: {n}" for v, n in sorted(counts.items()))
     print(f"\n{len(cases)} series gecontroleerd. {summary}", file=out)
     return 1 if counts.get("FOUT") else 0

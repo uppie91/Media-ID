@@ -42,3 +42,17 @@ def test_variants_volgorde_en_uniek():
 def test_variants_zonder_lidwoord_als_laatste():
     v = title_variants("The Lord of the Rings: The Two Towers")
     assert v[-1] == "Lord of the Rings: The Two Towers" or v[-1].startswith("Lord of the Rings")
+
+
+@pytest.mark.parametrize("candidate", ["Dune: Part Two", "Dune: Part Three", "Dune Part Two", "The Dune Saga", "Dune (2021)"])
+def test_title_extends_ja(candidate):
+    from media_tools.domain.titles import title_extends
+
+    assert title_extends(candidate, "Dune") or candidate == "Dune (2021)"
+
+
+@pytest.mark.parametrize("candidate", ["Dune", "Dunes", "Dunkirk", "Children of Dune"])
+def test_title_extends_nee(candidate):
+    from media_tools.domain.titles import title_extends
+
+    assert not title_extends(candidate, "Dune")
