@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "media-id"
+version = "0.1.0"
+description = "Identificeren van mediabestanden en metadata uit TMDb, TVDB en OMDb"
+requires-python = ">=3.12"
+
+[project.scripts]
+media-id = "media_tools.main:main"
+
+[tool.setuptools.packages.find]
+include = ["media_tools*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "ui: tests die PySide6/pytest-qt nodig hebben",
+]
+xfail_strict = true
