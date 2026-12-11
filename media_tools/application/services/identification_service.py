@@ -26,7 +26,9 @@ from media_tools.domain.models import (
     ProviderIds,
     ProviderName,
 )
-from media_tools.domain.titles import qualifier_year, title_extends, title_variants, titles_match
+from media_tools.domain.titles import qualifier_year, title_extends, title_similarity, title_variants, titles_match
+
+SPELLING_SIMILARITY = 0.95  # minimale gelijkenis voor een spellingsvariant ('Transsylvania' ~ 'Transylvania')
 
 PRIMARY_ORDER = {
     MediaKind.MOVIE: (ProviderName.TMDB, ProviderName.OMDB),
@@ -159,7 +161,11 @@ class IdentificationService:
                 break
         return ids, details
 
-    def identify(self, kind: MediaKind, title: str, year: int | None = None, cancel: CancelToken | None = None) -> Identification:
+    def identify(
+        self, kind: MediaKind, title: str, year: int | None = None, cancel: CancelToken | None = None, min_year: int | None = None
+    ) -> Identification:
+        """``min_year``: zonder jaartal alleen kandidaten vanaf dit jaar overwegen (bijv. voor 3D-films),
+        tenzij geen enkele recente kandidaat bij de titel past."""
         notes: list[str] = []
         searches = self._q.search(kind, title, year, cancel=cancel)
 
@@ -170,7 +176,14 @@ class IdentificationService:
             result = searches.get(provider)
             if result is None or result.status not in (LookupStatus.FOUND, LookupStatus.NOT_FOUND):
                 continue
-            choice = choose_candidate(result.value, title, year) if result.ok else Choice(None)
+            candidates = result.value if result.ok else ()
+            if min_year is not None and year is None and candidates:
+                recent = tuple(c for c in candidates if _year(c) is None or _year(c) >= min_year)
+                if any(matches_title(c, title) or _related(c, title) for c in recent):
+                    if len(recent) < len(candidates):
+                        notes.append(f"{provider.value}: alleen kandidaten vanaf {min_year} bekeken")
+                    candidates = recent
+            choice = choose_candidate(candidates, title, year) if candidates else Choice(None)
             if choice.chosen is None and year is not None:
                 # Providers filteren soms strikt op jaar; zoek opnieuw zonder jaar en sta 1 jaar verschil toe.
                 retry = self._q.search(kind, title, None, [provider], cancel)[provider]
@@ -204,6 +217,41 @@ class IdentificationService:
             options = ()
             notes.append(f"Gekozen bij {provider.value}: {choice.reason}")
         return self._complete(kind, title, year, chosen, options, searches, notes, cancel)
+
+    def identify_by_spelling(
+        self, kind: MediaKind, title: str, year: int | None = None, cancel: CancelToken | None = None,
+        min_year: int | None = None,
+    ) -> Identification | None:
+        """Laatste redmiddel als ``identify`` niets vond: zoek met telkens één woord minder en accepteer
+        alleen een kandidaat die vrijwel gelijk gespeld is ('Hotel Transsylvania' -> 'Hotel Transylvania').
+        Alleen als er precies één zo'n kandidaat is (bij een jaartal: in dat jaar, 1 jaar marge)."""
+        words = title.split()
+        if len(words) < 2 or len(words) > 6:
+            return None
+        provider = PRIMARY_ORDER[kind][0]
+        if provider not in self._q.providers:
+            return None
+        seen: dict[tuple, Candidate] = {}
+        for i in range(len(words)):
+            query = " ".join(words[:i] + words[i + 1:])
+            result = self._q.search(kind, query, None, [provider], cancel)[provider]
+            if not result.ok:
+                continue
+            for c in result.value:
+                key = c.ids.tmdb or c.ids.imdb or c.ids.tvdb or (c.title, c.year)
+                seen.setdefault(key, c)
+        close = [
+            c for c in seen.values()
+            if max(title_similarity(c.title, title), title_similarity(c.original_title, title)) >= SPELLING_SIMILARITY
+            and (year is None or (_year(c) is not None and abs(_year(c) - year) <= 1))
+            and (min_year is None or year is not None or _year(c) is None or _year(c) >= min_year)
+        ]
+        if len(close) != 1:
+            return None
+        chosen = close[0]
+        notes = [f"Gevonden via spellingsvariant: '{title}' ~ '{chosen.title}' bij {provider.value}"]
+        result = self._complete(kind, title, year, chosen, (), {}, notes, cancel, user_choice=True)
+        return replace(result, warnings=result.warnings + (f"spelling wijkt af: '{chosen.title}'",))
 
     def confirm(
         self, kind: MediaKind, candidate: Candidate, title: str, year: int | None = None,

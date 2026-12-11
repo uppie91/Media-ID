@@ -120,6 +120,11 @@ jaartal (bijv. `A-D\Avatar (2009)`) gelden als groeperingsmap. Status per map: `
 waarschuwing of geen jaartal), `KEUZE` (meerdere kandidaten), `NIET GEVONDEN`, `WIJKT AF` (ID in mapnaam klopt
 niet) of `FOUT` (map onleesbaar of provider onbereikbaar).
 
+Extra regels: een aanduiding als `Episode VII` telt niet mee bij het vergelijken van titels. Bij 3D-films (`3D`/`SBS`
+in de naam of `scan 3d`) zonder jaartal worden eerst alleen kandidaten vanaf 2003 bekeken. Vindt de gewone zoekopdracht
+niets, dan wordt gezocht met telkens één woord minder en wordt alleen een vrijwel gelijk gespelde titel geaccepteerd
+(bijv. `Hotel Transsylvania` -> `Hotel Transylvania`), altijd met status `LET OP`.
+
 ## API-sleutels
 
 Sleutels staan nooit in deze repository. De app leest ze uit `secrets.json` in de applicatiemap (bijv. `D:\PyProjects\Media-ID`, aan te maken met `media-id config init`). Dat bestand staat in `.gitignore` en wordt dus nooit gecommit;

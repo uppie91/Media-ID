@@ -72,9 +72,19 @@ def title_variants(*titles: str | None) -> list[str]:
     return out
 
 
+_EPISODE_RE = re.compile(r"\bepisode (?:[ivx]+|\d+)\b")
+
+
+def strip_episode_designation(normalized: str) -> str:
+    """'star wars episode vii the force awakens' -> 'star wars the force awakens'.
+    Werkt op een genormaliseerde titel (zie ``normalize_title``)."""
+    return re.sub(r"\s+", " ", _EPISODE_RE.sub(" ", normalized)).strip()
+
+
 def titles_match(a: str | None, b: str | None) -> bool:
-    """Gelijke titels, ongeacht accenten, leestekens, '&', lidwoord vooraan of een
-    achtervoegsel als ``(2005)``/``(US)``. Het jaar moet apart worden gecontroleerd."""
+    """Gelijke titels, ongeacht accenten, leestekens, '&', lidwoord vooraan, een
+    achtervoegsel als ``(2005)``/``(US)`` of een 'Episode VII'-aanduiding.
+    Het jaar moet apart worden gecontroleerd."""
     if not a or not b:
         return False
     for x in {a, split_title_qualifier(a)[0]}:
@@ -82,7 +92,20 @@ def titles_match(a: str | None, b: str | None) -> bool:
             nx, ny = normalize_title(x), normalize_title(y)
             if nx and ny and (nx == ny or (strip_leading_article(nx) or nx) == (strip_leading_article(ny) or ny)):
                 return True
+            ex, ey = strip_episode_designation(nx), strip_episode_designation(ny)
+            if (ex != nx or ey != ny) and ex and ex == ey:
+                return True
     return False
+
+
+def title_similarity(a: str | None, b: str | None) -> float:
+    """0..1: hoe dicht twee titels bij elkaar liggen (voor spellingsvarianten als
+    'Transsylvania'/'Transylvania'). Alleen als laatste redmiddel, nooit als gewone match."""
+    if not a or not b:
+        return 0.0
+    from difflib import SequenceMatcher
+
+    return SequenceMatcher(None, normalize_title(split_title_qualifier(a)[0]), normalize_title(split_title_qualifier(b)[0])).ratio()
 
 
 def qualifier_year(title: str | None) -> int | None:

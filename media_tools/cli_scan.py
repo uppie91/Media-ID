@@ -67,7 +67,7 @@ def run_scan(args: argparse.Namespace, paths: list[str], service: MetadataQueryS
     results: list[tuple[str, FolderResult]] = []
     for index, (root, folder) in enumerate(folders, 1):
         _progress(index, len(folders), folder)
-        results.append((root, identify_folder(ident, folder)))
+        results.append((root, identify_folder(ident, folder, three_d=args.soort == "3d")))
     if folders and sys.stderr.isatty():
         sys.stderr.write("\r" + " " * 80 + "\r")
 
