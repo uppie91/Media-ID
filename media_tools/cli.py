@@ -87,7 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     cfg.add_argument("actie", choices=["pad", "init", "toon"], help="pad: toon locatie; init: maak leeg bestand; toon: welke sleutels zijn ingevuld")
 
     ctl = sub.add_parser("controle", help="live controle van een vaste lijst lastige titels")
-    ctl.add_argument("soort", choices=["series"])
+    ctl.add_argument("soort", choices=["series", "specials"], help="series: identificatie van lastige series; specials: echte specials vs extra's in seizoen 0")
     ctl.add_argument("--bestand", help="eigen JSON-bestand met cases (zelfde opbouw als de ingebouwde lijst)")
     ctl.add_argument("--uitgebreid", action="store_true", help="toon ook notities bij goede resultaten")
 
@@ -657,7 +657,10 @@ def main(
         from pathlib import Path
 
         from media_tools.diagnostics.series_check import run_series_check
+        from media_tools.diagnostics.specials_check import run_specials_check
 
+        if args.soort == "specials":
+            return run_specials_check(service, out, Path(args.bestand) if args.bestand else None, args.uitgebreid)
         return run_series_check(service, out, Path(args.bestand) if args.bestand else None, args.uitgebreid)
 
     if args.cmd == "status":
