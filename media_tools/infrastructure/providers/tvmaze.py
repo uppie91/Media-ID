@@ -175,6 +175,34 @@ class TVMazeProvider(BaseProvider):
         return self._found(tuple(sorted(seasons, key=lambda s: (s.number, s.provider_season_id or 0))), message)
 
     @guarded
+    def get_specials(self, ids: ProviderIds, *, cancel: CancelToken | None = None) -> LookupResult[tuple[EpisodeRecord, ...]]:
+        """Alle specials van een serie. TVMaze heeft geen seizoen 0: een special staat in het
+        seizoen waarin hij is uitgezonden, zonder afleveringsnummer, met als type
+        ``significant_special`` (hoort bij het verhaal) of ``insignificant_special`` (extra)."""
+        show = self._show(ids, cancel)
+        self._check_consistent(show, ids)
+        data = self._call(f"/shows/{show['id']}/episodes", {"specials": 1}, cancel, "Geen afleveringen bij TVMaze")
+        if not isinstance(data, list):
+            raise TypeError("TVMaze-afleveringen zijn geen lijst")
+        specials = tuple(
+            EpisodeRecord(
+                provider=self.name,
+                season=0,
+                number=0,  # TVMaze nummert specials niet
+                title=as_text(e.get("name")),
+                aired=as_text(e.get("airdate")),
+                runtime_minutes=as_int(e.get("runtime")),
+                provider_episode_id=as_int(e.get("id")),
+                special_type=as_text(e.get("type")),
+            )
+            for e in data
+            if str(e.get("type") or "").endswith("special")
+        )
+        if not specials:
+            return self._status(LookupStatus.NOT_FOUND, "Geen specials bij TVMaze")
+        return self._found(tuple(sorted(specials, key=lambda e: e.aired or "")))
+
+    @guarded
     def get_episodes(self, ids: ProviderIds, season: int, order: SeasonOrder = SeasonOrder.OFFICIAL, *, cancel: CancelToken | None = None) -> LookupResult[tuple[EpisodeRecord, ...]]:
         require(season >= 0, "Seizoennummer moet 0 of hoger zijn")
         if season == 0:

@@ -227,6 +227,10 @@ class TVDBProvider(BaseProvider):
                         overview=as_text(e.get("overview")),
                         runtime_minutes=as_int(e.get("runtime")),
                         provider_episode_id=as_int(e.get("id")),
+                        airs_before_season=as_int(e.get("airsBeforeSeason")),
+                        airs_before_episode=as_int(e.get("airsBeforeEpisode")),
+                        airs_after_season=as_int(e.get("airsAfterSeason")),
+                        is_movie=bool(e["isMovie"]) if e.get("isMovie") is not None else None,
                     )
                 )
             if not (data.get("links") or {}).get("next"):

@@ -1,0 +1,32 @@
+{
+  "uitleg": "Echte specials (seizoen 0) per serie, volgens de officiële bronnen. Al het andere in seizoen 0 is een extra (making-of, minisode, prequel, documentaire, ...). Nummer = TVDB S00Exx, id = TVDB-afleverings-ID.",
+  "cases": [
+    {
+      "titel": "Doctor Who",
+      "jaar": 2005,
+      "imdb": "tt0436992",
+      "bron": "lijst van Jeroen, 11-12-2026",
+      "specials": [
+        {"nr": 2, "titel": "The Christmas Invasion", "jaar": 2005, "tvdb": 311603},
+        {"nr": 4, "titel": "The Runaway Bride", "jaar": 2006, "tvdb": 306978},
+        {"nr": 7, "titel": "Voyage of the Damned", "jaar": 2007, "tvdb": 334734},
+        {"nr": 9, "titel": "The Next Doctor", "jaar": 2008, "tvdb": 373854},
+        {"nr": 13, "titel": "Planet of the Dead", "jaar": 2009, "tvdb": 450701},
+        {"nr": 14, "titel": "The Waters of Mars", "jaar": 2009, "tvdb": 533011},
+        {"nr": 16, "titel": "The End of Time (1)", "jaar": 2009, "tvdb": 6101698},
+        {"nr": 17, "titel": "The End of Time (2)", "jaar": 2010, "tvdb": 1247711},
+        {"nr": 34, "titel": "A Christmas Carol", "jaar": 2010, "tvdb": 2831831},
+        {"nr": 47, "titel": "The Doctor, the Widow and the Wardrobe", "jaar": 2011, "tvdb": 4195944},
+        {"nr": 66, "titel": "The Snowmen", "jaar": 2012, "tvdb": 4378968},
+        {"nr": 83, "titel": "The Day of the Doctor", "jaar": 2013, "tvdb": 4562134},
+        {"nr": 84, "titel": "The Time of the Doctor", "jaar": 2013, "tvdb": 4562135},
+        {"nr": 142, "titel": "Last Christmas", "jaar": 2014, "tvdb": 5050459},
+        {"nr": 148, "titel": "The Husbands of River Song", "jaar": 2015, "tvdb": 5427092},
+        {"nr": 149, "titel": "The Return of Doctor Mysterio", "jaar": 2016, "tvdb": 5846835},
+        {"nr": 154, "titel": "Twice Upon a Time", "jaar": 2017, "tvdb": 6213368},
+        {"nr": 156, "titel": "Resolution", "jaar": 2019, "tvdb": 6904705},
+        {"nr": 157, "titel": "Revolution of the Daleks", "jaar": 2021, "tvdb": 7615160}
+      ]
+    }
+  ]
+}

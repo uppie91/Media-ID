@@ -27,6 +27,10 @@ class MetadataQueryService:
     def providers(self) -> tuple[ProviderName, ...]:
         return tuple(self._providers)
 
+    def provider(self, name: ProviderName) -> MetadataProvider | None:
+        """De provider zelf, voor diagnostiek die buiten het gemeenschappelijke contract valt."""
+        return self._providers.get(name)
+
     def _select(self, only: Sequence[ProviderName] | None) -> list[MetadataProvider]:
         if not only:
             return list(self._providers.values())

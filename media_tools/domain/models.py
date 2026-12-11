@@ -137,6 +137,12 @@ class EpisodeRecord:
     imdb: str | None = None
     rating: float | None = None
     language: str | None = None  # taal van ``title`` (ISO 639-1), als de provider die opgeeft
+    # signalen om echte specials (seizoen 0) van extra's te onderscheiden
+    airs_before_season: int | None = None  # TVDB: special hoort vóór dit seizoen ...
+    airs_before_episode: int | None = None  # ... en vóór deze aflevering
+    airs_after_season: int | None = None  # TVDB: special hoort na dit seizoen
+    is_movie: bool | None = None  # TVDB
+    special_type: str | None = None  # TVMaze: significant_special / insignificant_special
 
 
 @dataclass(frozen=True)

@@ -50,6 +50,7 @@ media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
 media-id query afleveringen --imdb tt0303461 --seizoen 1 --vergelijk   # providers naast elkaar, verschillen gemarkeerd
 media-id controle series                                                # vaste lijst lastige series tegen de echte API's
+media-id controle specials                                              # echte specials vs extra's in seizoen 0 (Doctor Who-lijst)
 ```
 
 Seizoenen: seizoen 0 is altijd *specials*, de rest zijn reguliere seizoenen. TVDB (primair), TMDb en
