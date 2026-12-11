@@ -90,17 +90,93 @@ def test_ontbrekende_aflevering_en_telling():
     assert any("aantal afleveringen verschilt: tvdb 1, tmdb 2, tvmaze 2, omdb 2" in w for w in r.warnings)
 
 
-def test_specials_zonder_omdb_en_tvmaze():
+DW = ProviderIds(imdb="tt0436992", tmdb=57243, tvdb=78804, tvmaze=210)
+
+
+def special(n, title, aired, pid, runtime):
+    return EpisodeRecord(TV, 0, n, title, aired, runtime_minutes=runtime, provider_episode_id=pid)
+
+
+def maze_special(title, aired, kind, pid, runtime=None):
+    return EpisodeRecord(MZ, 0, 0, title, aired, runtime_minutes=runtime, provider_episode_id=pid, special_type=kind)
+
+
+class FakeMaze:
+    def __init__(self, result):
+        self.result = result
+
+    def get_specials(self, ids, cancel=None):
+        return self.result
+
+
+class SpecialsQueries(StubQueries):
+    def __init__(self, results, maze):
+        super().__init__(results)
+        self.maze = maze
+
+    def provider(self, name):
+        return self.maze if name is MZ else None
+
+
+def dw_specials(maze_result):
     results = {
-        TV: ok(TV, ep(TV, 1, "The Christmas Invasion", "2005-12-25", 11, season=0)),
-        TM: ok(TM, ep(TM, 1, "The Christmas Invasion", "2005-12-25", 21, season=0)),
+        TV: ok(TV, special(1, "Children in Need: Born Again", "2005-11-18", 900, 8),
+               special(2, "The Christmas Invasion", "2005-12-25", 311603, 59),
+               special(3, "Attack of the Graske", "2005-12-25", 901, 14),
+               special(5, "The Infinite Quest", "2007-06-30", 902, 47)),
+        TM: ok(TM, ep(TM, 7, "The Christmas Invasion", "2005-12-25", 1001, season=0, language="en"),
+               ep(TM, 1, "Born Again", "2005-11-18", 1000, season=0)),
         OM: LookupResult(OM, LookupStatus.UNSUPPORTED, None, "OMDb kent geen seizoen 0"),
         MZ: LookupResult(MZ, LookupStatus.UNSUPPORTED, None, "geen seizoen 0"),
     }
-    r = EpisodeService(StubQueries(results)).episodes(season(0, 2005))
-    assert set(r.results) == {TV, TM}
-    assert not r.lines[0].issues and not r.warnings
-    assert any("TVMaze kent geen seizoen 0" in n for n in r.notes)
+    return SpecialsQueries(results, FakeMaze(maze_result))
+
+
+MAZE_OK = LookupResult(MZ, LookupStatus.FOUND, (
+    maze_special("Born Again", "2005-11-18", "significant_special", 50),
+    maze_special("The Christmas Invasion", "2005-12-25", "significant_special", 51, 60),
+    maze_special("Attack of the Graske", "2005-12-25", "insignificant_special", 52, 14),
+    maze_special("The Infinite Quest", "2007-06-30", "significant_special", 53, 47),
+))
+
+
+def dw_season():
+    s = season(0, 2005)
+    return SeasonIdentification(0, "specials", SeasonOrder.OFFICIAL, DW, LookupStatus.FOUND, ids=s.ids, records=s.records)
+
+
+def test_specials_alleen_echte_met_tvdb_nummering_en_gekoppelde_ids():
+    r = EpisodeService(dw_specials(MAZE_OK)).episodes(dw_season())
+    assert [ln.number for ln in r.lines] == [2]
+    line = r.lines[0]
+    assert line.ids == {"tvdb": 311603, "tmdb": 1001, "tvmaze": 51}  # TMDb nummert hem E07: koppeling op datum/titel
+    assert r.language == "en"
+    reasons = {ln.number: ln.note for ln in r.extras}
+    assert reasons[1] == "korter dan 40 min"
+    assert reasons[3] == "korter dan 40 min"
+    assert reasons[5].startswith("handmatig uitgesloten")  # The Infinite Quest
+    assert any("1 echte specials; 3 extra's" in n for n in r.notes)
+    assert any("The Infinite Quest: handmatig uitgesloten" in n for n in r.notes)
+
+
+def test_specials_zonder_tvmaze_niet_gefilterd_maar_gemeld():
+    r = EpisodeService(dw_specials(LookupResult(MZ, LookupStatus.UNAVAILABLE, None, "time-out"))).episodes(dw_season())
+    assert len(r.lines) == 4 and not r.extras
+    assert any("TVMaze niet beschikbaar" in w for w in r.warnings)
+
+
+def test_cli_toont_extras_met_reden():
+    from media_tools.cli import _print_episodes
+
+    r = EpisodeService(dw_specials(MAZE_OK)).episodes(dw_season())
+    out = io.StringIO()
+    _print_episodes("Doctor Who (2005)", r, out, show_extras=True)
+    text = out.getvalue()
+    assert "1 special" in text and "Extra's in seizoen 0 (3)" in text
+    assert "handmatig uitgesloten: animatieverhaal" in text
+    out = io.StringIO()
+    _print_episodes("Doctor Who (2005)", r, out)
+    assert "Extra's in seizoen 0" not in out.getvalue() and "tonen met --extras" in out.getvalue()
 
 
 def test_niets_gevonden_geeft_status_door():

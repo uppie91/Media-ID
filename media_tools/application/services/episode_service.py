@@ -19,6 +19,7 @@ from datetime import date
 
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.application.services.season_service import NO_SPECIALS, SPECIALS, SeasonIdentification
+from media_tools.application.services.specials import SpecialVerdict, assign, classify, load_overrides
 from media_tools.domain.models import CancelToken, EpisodeRecord, LookupResult, LookupStatus, ProviderName
 
 TITLE_ORDER = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE, ProviderName.OMDB)
@@ -34,6 +35,7 @@ class EpisodeLine:
     ids: dict[str, int | str]  # 'tvdb', 'tmdb', 'tvmaze' -> afleverings-ID; 'imdb' -> tt-ID
     by_provider: dict[ProviderName, EpisodeRecord | None]
     issues: tuple[str, ...] = ()
+    note: str | None = None  # bij seizoen 0: waarom wel/geen echte special
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class SeasonEpisodes:
     results: dict[ProviderName, LookupResult]
     notes: tuple[str, ...] = ()
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    extras: tuple[EpisodeLine, ...] = ()  # seizoen 0: weggefilterde extra's (making-ofs, minisodes, ...)
 
 
 def _days_apart(a: str, b: str) -> int | None:
@@ -90,6 +93,9 @@ class EpisodeService:
         """Afleveringen van ``season`` bij alle providers, per nummer naast elkaar."""
         number, order, ids = season.number, season.order, season.series_ids
         raw = self._q.episodes(ids, number, order, None, cancel)
+        tvdb = raw.get(ProviderName.TVDB)
+        if number == SPECIALS and tvdb is not None and tvdb.ok:
+            return self._specials(season, raw, cancel)
         notes: list[str] = []
         results: dict[ProviderName, LookupResult] = {}
         for provider, result in raw.items():
@@ -122,6 +128,60 @@ class EpisodeService:
 
         status = LookupStatus.FOUND if lines else _failure(results)
         return SeasonEpisodes(season, status, year, language, lines, results, tuple(notes), tuple(warnings))
+
+
+def _special_line(v) -> EpisodeLine:
+    e, tm, mz = v.episode, v.tmdb, v.tvmaze
+    ids: dict[str, int | str] = {}
+    if e.provider_episode_id is not None:
+        ids["tvdb"] = e.provider_episode_id
+    if tm is not None and tm.provider_episode_id is not None:
+        ids["tmdb"] = tm.provider_episode_id
+    if mz is not None and mz.provider_episode_id is not None:
+        ids["tvmaze"] = mz.provider_episode_id
+    title, source = (e.title, ProviderName.TVDB) if e.title else ((tm.title, ProviderName.TMDB) if tm and tm.title else (None, None))
+    return EpisodeLine(e.number, title, source, e.aired, ids, {ProviderName.TVDB: e, ProviderName.TMDB: tm, ProviderName.TVMAZE: mz},
+                       (), v.reason)
+
+
+def _specials_method(self, season: SeasonIdentification, raw, cancel) -> SeasonEpisodes:
+    """Seizoen 0: TVDB is de basis (nummering en ID's); TMDb en TVMaze worden op datum/titel
+    gekoppeld, want hun nummering van specials wijkt af. Extra's worden apart gehouden."""
+    ids = season.series_ids
+    tvdb_eps = raw[ProviderName.TVDB].value
+    tmdb = raw.get(ProviderName.TMDB)
+    tmdb_eps = tmdb.value if tmdb is not None and tmdb.ok else ()
+    results: dict[ProviderName, LookupResult] = {ProviderName.TVDB: raw[ProviderName.TVDB]}
+    if tmdb is not None and tmdb.status is not LookupStatus.UNSUPPORTED:
+        results[ProviderName.TMDB] = tmdb
+    provider_of = getattr(self._q, "provider", None)
+    maze_provider = provider_of(ProviderName.TVMAZE) if provider_of else None
+    maze = maze_provider.get_specials(ids, cancel=cancel) if maze_provider is not None and hasattr(maze_provider, "get_specials") else None
+    if maze is not None:
+        results[ProviderName.TVMAZE] = maze
+    notes: list[str] = []
+    warnings: list[str] = []
+    if maze is not None and maze.ok:
+        verdicts = classify(tvdb_eps, maze.value, tmdb_eps, load_overrides().get(str(ids.tvdb), {}))
+    else:
+        tm = assign(tvdb_eps, tmdb_eps)
+        verdicts = [SpecialVerdict(e, True, "niet gefilterd", None, tm.get(e.number)) for e in sorted(tvdb_eps, key=lambda e: e.number)]
+        warnings.append("TVMaze niet beschikbaar: echte specials en extra's (making-ofs, minisodes) zijn niet gescheiden")
+    lines = tuple(_special_line(v) for v in verdicts if v.is_special)
+    extras = tuple(_special_line(v) for v in verdicts if not v.is_special)
+    if extras:
+        notes.append(f"{len(lines)} echte specials; {len(extras)} extra's (making-ofs, minisodes, prequels, documentaires) "
+                     "weggelaten, tonen met --extras")
+    for v in verdicts:
+        if v.reason.startswith("handmatig"):
+            notes.append(f"S00E{v.episode.number:02d} {v.episode.title}: {v.reason}")
+    year = next((season.records[p].year for p in YEAR_ORDER if p in season.records and season.records[p].year), None)
+    language = next((e.language for e in tmdb_eps if e.language), None)
+    status = LookupStatus.FOUND if lines else LookupStatus.NOT_FOUND
+    return SeasonEpisodes(season, status, year, language, lines, results, tuple(notes), tuple(warnings), extras)
+
+
+EpisodeService._specials = _specials_method
 
 
 def _failure(results: dict[ProviderName, LookupResult]) -> LookupStatus:

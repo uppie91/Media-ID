@@ -67,6 +67,14 @@ waar de titel vandaan komt), de uitzenddatum en de afleverings-ID's van TVDB, TM
 OMDb). Het jaar van het seizoen staat bovenaan. Een aflevering die bij een provider ontbreekt of een
 uitzenddatum die meer dan een dag afwijkt, krijgt een `!`.
 
+Specials (seizoen 0): TVDB zet daar naast de echte specials ook making-ofs, minisodes, prequels en
+documentaires. `--afleveringen` toont bij seizoen 0 alleen de echte specials, met de TVDB-nummering.
+Regel: lengte minstens 40 minuten én TVMaze noemt hem `significant_special` (getoetst op Doctor Who:
+22 van 22). Uitzonderingen staan per serie in `media_tools/data/special_overrides.json` en worden altijd
+gemeld. Met `--extras` zie je ook de extra's met de reden waarom ze geen special zijn. Is TVMaze niet
+bereikbaar, dan wordt niet gefilterd en verschijnt een waarschuwing. `media-id controle specials` toetst de
+regel tegen een referentielijst.
+
 Bij `query film` en `query serie` op titel kiest Media-ID eerst één kandidaat, maar alleen bij een duidelijke titel- en
 jaarmatch (anders krijg je de kandidaten te zien). Daarna haalt hij de details op bij die provider, en vraagt hij de
 andere providers op de gevonden ID's in plaats van opnieuw op titel. Zo komt bijvoorbeeld het IMDb-ID via TMDb binnen, ook

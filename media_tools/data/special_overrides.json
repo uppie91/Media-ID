@@ -1,0 +1,12 @@
+{
+  "uitleg": "Handmatige correcties op de specials-regel, per TVDB-serie-ID. 'uitsluiten': haalt een special uit de lijst ondanks de regel; 'toevoegen': neemt een aflevering op die de regel mist. Op titel en jaar, omdat TVDB de nummers van seizoen 0 soms wijzigt.",
+  "series": {
+    "78804": {
+      "naam": "Doctor Who (2005)",
+      "uitsluiten": [
+        {"titel": "The Infinite Quest", "jaar": 2007, "reden": "animatieverhaal (uit Totally Doctor Who), geen tv-special"}
+      ],
+      "toevoegen": []
+    }
+  }
+}
