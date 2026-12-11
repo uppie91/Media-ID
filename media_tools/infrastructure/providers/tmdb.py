@@ -160,6 +160,21 @@ class TMDbProvider(BaseProvider):
             )
         )
 
+    def _original_language(self, tmdb_id: int, cancel: CancelToken | None) -> str | None:
+        """Originele taal van de serie (bijv. 'nl'), zodat afleveringstitels in die taal komen.
+
+        Zonder taal geeft TMDb Engelse titels. Lukt het opvragen niet inhoudelijk, dan volgt
+        de standaardtaal; netwerk- en sleutelfouten gaan gewoon door.
+        """
+        try:
+            data = self._call(f"/tv/{tmdb_id}", None, cancel, "Serie niet gevonden")
+        except ProviderFailure as exc:
+            if exc.status is LookupStatus.NOT_FOUND:
+                return None
+            raise
+        lang = as_text(data.get("original_language")) if isinstance(data, dict) else None
+        return lang.lower() if lang and len(lang) == 2 else None
+
     def _series_raw(self, ids: ProviderIds, cancel: CancelToken | None) -> dict[str, Any]:
         tmdb_id = self._resolve_tmdb_id(MediaKind.SERIES, ids, cancel)
         return self._call(f"/tv/{tmdb_id}", {"append_to_response": "external_ids"}, cancel, f"Serie {tmdb_id} niet gevonden bij TMDb")
@@ -196,7 +211,9 @@ class TMDbProvider(BaseProvider):
         if order is not SeasonOrder.OFFICIAL:
             return self._status(LookupStatus.UNSUPPORTED, "TMDb kent alleen de officiële (uitzend)volgorde")
         tmdb_id = self._resolve_tmdb_id(MediaKind.SERIES, ids, cancel)
-        data = self._call(f"/tv/{tmdb_id}/season/{season}", cancel=cancel, not_found=f"Seizoen {season} niet gevonden bij TMDb")
+        language = self._original_language(tmdb_id, cancel)
+        params = {"language": language} if language else None
+        data = self._call(f"/tv/{tmdb_id}/season/{season}", params, cancel=cancel, not_found=f"Seizoen {season} niet gevonden bij TMDb")
         episodes = tuple(
             sorted(
                 (
@@ -210,6 +227,7 @@ class TMDbProvider(BaseProvider):
                         runtime_minutes=as_int(e.get("runtime")),
                         provider_episode_id=as_int(e.get("id")),
                         rating=as_float(e.get("vote_average")),
+                        language=language,
                     )
                     for e in data["episodes"]
                 ),

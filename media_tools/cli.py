@@ -16,6 +16,8 @@ Voorbeelden::
     media-id query serie "Doctor Who" --jaar 2005 --seizoenen      (alle seizoenen naast elkaar)
     media-id query serie --imdb tt0436992 --seizoen 3
     media-id query serie --tvmaze 210 --seizoenen
+    media-id query serie "Doctor Who" --jaar 2005 --afleveringen              (kies een seizoen uit de lijst)
+    media-id query serie "Doctor Who" --jaar 2005 --afleveringen --seizoen 1  (direct seizoen 1)
     media-id query seizoenen --tvdb 81189 --volgorde dvd
     media-id query afleveringen --imdb tt0903747 --seizoen 1
 """
@@ -32,6 +34,7 @@ from enum import Enum
 from typing import Any, TextIO
 
 from media_tools.application.services.comparison import compare_episodes, compare_seasons
+from media_tools.application.services.episode_service import EpisodeService, SeasonEpisodes
 from media_tools.application.services.identification_service import IdentificationService, matches_title
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.application.services.season_service import NO_SPECIALS, SeasonIdentification, SeasonOverview, SeasonService
@@ -98,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--tvmaze", type=int)
     q.add_argument("--seizoen", type=int, help="serie: toon de ID's van dit seizoen (0 = specials); afleveringen: welk seizoen")
     q.add_argument("--seizoenen", action="store_true", help="serie: toon alle seizoenen met hun ID's per provider")
+    q.add_argument("--afleveringen", action="store_true", help="serie: kies een seizoen en toon de afleveringen met hun ID's (met --seizoen N zonder te vragen)")
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
     q.add_argument("--json", action="store_true", help="uitvoer als JSON")
@@ -342,6 +346,8 @@ def _season_query(args, ids, service: MetadataQueryService, out: TextIO, ask, or
         return 1
     series_ids, label = found
     seasons = SeasonService(service)
+    if args.afleveringen:
+        return _episode_query(args, series_ids, label, service, seasons, out, ask, order)
     if args.seizoenen:
         overview = seasons.overview(series_ids, order)
         if args.json:
@@ -357,6 +363,90 @@ def _season_query(args, ids, service: MetadataQueryService, out: TextIO, ask, or
     else:
         _print_season(label, result, out)
     return 0 if result.status is LookupStatus.FOUND and not result.ambiguous else 1
+
+
+def _choose_season(args, label, overview: SeasonOverview, out: TextIO, ask) -> int | None:
+    """Toon de seizoenenlijst met volgnummers en vraag welk seizoen. Geeft het seizoennummer."""
+    _print_overview(label, overview, out, numbered=True)
+    if not overview.rows:
+        return None
+    if ask is None:
+        print("\nKies een seizoen met --seizoen N (seizoennummer, 0 = specials).", file=out)
+        return None
+    answer = ask(f"\nVan welk seizoen wil je de afleveringen zien? (volgnummer 1-{len(overview.rows)}, Enter = stoppen): ").strip()
+    if not answer:
+        print("Niets gekozen.", file=out)
+        return None
+    if not answer.isdigit() or not 1 <= int(answer) <= len(overview.rows):
+        print(f"'{answer}' is geen geldig volgnummer (kies 1-{len(overview.rows)}).", file=out)
+        return None
+    print(file=out)
+    return overview.rows[int(answer) - 1].number
+
+
+def _episode_query(args, series_ids, label, service, seasons: SeasonService, out: TextIO, ask, order: SeasonOrder) -> int:
+    number = args.seizoen
+    if number is None:
+        if args.json:
+            print("Geef bij --json ook --seizoen N op.", file=sys.stderr)
+            return 2
+        number = _choose_season(args, label, seasons.overview(series_ids, order), out, ask)
+        if number is None:
+            return 1
+    season = seasons.season(series_ids, number, order)
+    if season.status is not LookupStatus.FOUND or season.ambiguous:
+        if args.json:
+            json.dump(_plain({"serie": label, "seizoen": season}), out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        else:
+            _print_season(label, season, out)
+            print("\nGeen afleveringen opgevraagd: het seizoen is niet eenduidig gevonden.", file=out)
+        return 1
+    result = EpisodeService(service).episodes(season)
+    if args.json:
+        json.dump(_plain({"serie": label, "afleveringen": result}), out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    else:
+        _print_episodes(label, result, out)
+    return 0 if result.status is LookupStatus.FOUND else 1
+
+
+def _print_episodes(label: str, result: SeasonEpisodes, out: TextIO) -> None:
+    season = result.season
+    season_ids = "  ".join(f"{p.value}={i}" for p, i in sorted(season.ids.items(), key=lambda kv: SEASON_PROVIDER_ORDER.index(kv[0])))
+    print(f"Serie:    {label}", file=out)
+    print(f"ID's:     {_ids_text(season.series_ids) or '-'}", file=out)
+    print(f"Seizoen:  {_season_label(season.number, season.kind)}" + (f"  ({result.year})" if result.year else "") + f"  [volgorde {season.order.value}]", file=out)
+    print(f"Seizoen-ID's: {season_ids or '-'}", file=out)
+    if result.language:
+        print(f"Taal:     {result.language} (originele taal van de serie)", file=out)
+    print(file=out)
+    for provider, lookup in result.results.items():
+        if not lookup.ok:
+            print(f"[{provider.value.upper()}] {STATUS_LABEL.get(lookup.status.value, lookup.status.value)}" + (f": {lookup.message}" if lookup.message else ""), file=out)
+    if not result.lines:
+        print("Geen afleveringen gevonden.", file=out)
+    else:
+        print(f"  {'nr':>3}  {'titel':40} {'uitgezonden':11} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'imdb':11} bron", file=out)
+        for ln in result.lines:
+            title = ln.title or "-"
+            title = title if len(title) <= 40 else title[:37] + "..."
+            mark = "!" if ln.issues else " "
+            print(
+                f"{mark} {ln.number:>3}  {title:40} {ln.aired or '-':11} {ln.ids.get('tvdb', '-'):>9} {ln.ids.get('tmdb', '-'):>9} "
+                f"{ln.ids.get('tvmaze', '-'):>9}  {ln.ids.get('imdb', '-'):11} {ln.title_source.value if ln.title_source else '-'}",
+                file=out,
+            )
+        print(f"\n{len(result.lines)} {'aflevering' if len(result.lines) == 1 else 'afleveringen'}", file=out)
+        for ln in result.lines:
+            if ln.issues:
+                print(f"  ! E{ln.number:02d}: {'; '.join(ln.issues)}", file=out)
+    for note in (*season.notes, *result.notes):
+        print(f"  - {note}", file=out)
+    # het aantal uit de seizoensgegevens is hier vervangen door de echte telling hieronder
+    season_warnings = [w for w in season.warnings if not w.startswith("aantal afleveringen verschilt")]
+    for warning in (*season_warnings, *result.warnings):
+        print(f"  ! LET OP: {warning}", file=out)
 
 
 # TVDB is primair voor de seizoensstructuur en staat daarom bovenaan
@@ -413,7 +503,7 @@ def _print_season(label: str, result: SeasonIdentification, out: TextIO) -> None
         print(f"  ! LET OP: {warning}", file=out)
 
 
-def _print_overview(label: str, overview: SeasonOverview, out: TextIO) -> None:
+def _print_overview(label: str, overview: SeasonOverview, out: TextIO, numbered: bool = False) -> None:
     print(f"Serie:    {label}", file=out)
     print(f"ID's:     {_ids_text(overview.series_ids) or '-'}", file=out)
     print(f"Volgorde: {overview.order.value}\n", file=out)
@@ -425,9 +515,9 @@ def _print_overview(label: str, overview: SeasonOverview, out: TextIO) -> None:
         return
     usable = overview.usable
     show_omdb = ProviderName.OMDB in usable
-    header = f"  {'nr':>3}  {'soort':9} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'jaar':>4} {'afl.':>4}" + ("  omdb  " if show_omdb else "") + "  naam"
+    header = ("   vnr" if numbered else "") + f"  {'nr':>3}  {'soort':9} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'jaar':>4} {'afl.':>4}" + ("  omdb  " if show_omdb else "") + "  naam"
     print(header, file=out)
-    for row in overview.rows:
+    for volgnr, row in enumerate(overview.rows, 1):
         tv = row.by_provider.get(ProviderName.TVDB, ())
         tm = row.by_provider.get(ProviderName.TMDB, ())
         tv_id = "?" if len(tv) > 1 else (str(tv[0].provider_season_id) if tv and tv[0].provider_season_id else "-")
@@ -441,7 +531,8 @@ def _print_overview(label: str, overview: SeasonOverview, out: TextIO) -> None:
         if show_omdb:
             omdb = "  " + ("n.v.t." if row.number == 0 else ("ja" if row.by_provider.get(ProviderName.OMDB) else "-")).ljust(6)
         mark = "!" if row.missing_at(usable) or len(tv) > 1 or len(mz) > 1 else " "
-        print(f"{mark} {row.number:>3}  {row.kind:9} {tv_id:>9} {tm_id:>9} {mz_id:>9}  {year or '-':>4} {count or '-':>4}{omdb}  {name}", file=out)
+        prefix = f"{mark}  {volgnr:>3} " if numbered else mark
+        print(f"{prefix} {row.number:>3}  {row.kind:9} {tv_id:>9} {tm_id:>9} {mz_id:>9}  {year or '-':>4} {count or '-':>4}{omdb}  {name}", file=out)
     regular = sum(1 for r in overview.rows if r.number != 0)
     specials = any(r.number == 0 for r in overview.rows)
     print(f"\n{regular} reguliere {'seizoen' if regular == 1 else 'seizoenen'}" + (" + specials (seizoen 0)" if specials else ", geen specials"), file=out)
@@ -461,13 +552,13 @@ def run_query(args: argparse.Namespace, service: MetadataQueryService, out: Text
     order = SeasonOrder(args.volgorde)
     if args.wat in ("film", "serie"):
         kind = MediaKind.MOVIE if args.wat == "film" else MediaKind.SERIES
-        wants_season = args.seizoen is not None or args.seizoenen
+        wants_season = args.seizoen is not None or args.seizoenen or args.afleveringen
         if wants_season and kind is MediaKind.MOVIE:
-            print("--seizoen/--seizoenen kan alleen bij 'query serie'.", file=sys.stderr)
+            print("--seizoen/--seizoenen/--afleveringen kan alleen bij 'query serie'.", file=sys.stderr)
             return 2
         if wants_season:
             if args.zoeken or only:
-                print("--seizoen/--seizoenen gaat niet samen met --zoeken of --provider.", file=sys.stderr)
+                print("--seizoen/--seizoenen/--afleveringen gaat niet samen met --zoeken of --provider.", file=sys.stderr)
                 return 2
             if ids is None and not args.titel:
                 print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
