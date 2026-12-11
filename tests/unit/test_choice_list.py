@@ -53,8 +53,8 @@ def test_keuzelijst_met_nummers_jaren_en_ids():
     lines = [line for line in text.splitlines() if "  Doctor Who  " in line]
     assert lines[0].split()[:2] == ["1", "Doctor"] and "1963  tt0056751        121    76107  tmdb" in lines[0]
     assert lines[1].split()[:2] == ["2", "Doctor"] and "2005  tt0436992      57243    78804  tmdb" in lines[1]
-    assert "Confidential" not in text  # andere titel hoort niet in de lijst
-    assert asked and "1-2" in asked[0]
+    assert "Doctor Who Confidential" in text  # titels die op de zoekterm voortbouwen staan erbij
+    assert asked and "1-3" in asked[0]
     assert code == 0
     assert "Gevonden: Doctor Who (2005)" in text
     assert "imdb=tt0436992 tmdb=57243 tvdb=78804" in text

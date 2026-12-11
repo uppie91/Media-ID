@@ -98,3 +98,20 @@ def format_title_year(title: str, year: int | None) -> str:
     if year is not None and qualifier_year(title) == year:
         return title
     return f"{title} ({year or '?'})"
+
+
+def title_extends(candidate: str | None, query: str | None) -> bool:
+    """De kandidaat begint met de gezochte titel als los woord, zoals vervolgdelen en
+    'Titel: Ondertitel' ("Dune: Part Two" bij "Dune"). Alleen voor keuzelijsten, nooit
+    voor een automatische keuze."""
+    if not candidate or not query:
+        return False
+    c = normalize_title(split_title_qualifier(candidate)[0])
+    q = normalize_title(query)
+    if not q or c == q:
+        return False
+    for cc in {c, strip_leading_article(c) or c}:
+        for qq in {q, strip_leading_article(q) or q}:
+            if cc.startswith(qq + " "):
+                return True
+    return False

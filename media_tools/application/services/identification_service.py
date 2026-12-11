@@ -26,7 +26,7 @@ from media_tools.domain.models import (
     ProviderIds,
     ProviderName,
 )
-from media_tools.domain.titles import qualifier_year, title_variants, titles_match
+from media_tools.domain.titles import qualifier_year, title_extends, title_variants, titles_match
 
 PRIMARY_ORDER = {
     MediaKind.MOVIE: (ProviderName.TMDB, ProviderName.OMDB),
@@ -43,6 +43,21 @@ class Choice:
 
 def _year(c: Candidate) -> int | None:
     return c.year if c.year is not None else qualifier_year(c.title)
+
+
+def _matches(c: Candidate, title: str) -> bool:
+    return titles_match(c.title, title) or titles_match(c.original_title, title)
+
+
+def _related(c: Candidate, title: str) -> bool:
+    return title_extends(c.title, title) or title_extends(c.original_title, title)
+
+
+def list_options(candidates: tuple[Candidate, ...], title: str, limit: int = 20) -> tuple[Candidate, ...]:
+    """Kandidaten voor een keuzelijst: gelijke titels én titels die erop voortbouwen
+    (vervolgdelen, 'Titel: Ondertitel'). Valt terug op alle resultaten als niets past."""
+    picked = tuple(c for c in candidates if _matches(c, title) or _related(c, title))
+    return (picked or candidates)[:limit]
 
 
 def choose_candidate(candidates: tuple[Candidate, ...], title: str, year: int | None) -> Choice:
@@ -63,12 +78,12 @@ def choose_candidate(candidates: tuple[Candidate, ...], title: str, year: int | 
         same_year = [c for c in candidates if c.year == year]
         if len(same_year) == 1 and len(candidates) == 1:
             return Choice(same_year[0], reason="enige resultaat in dat jaar; titel wijkt af")
-        return Choice(None, tuple(matching or candidates)[:10], "geen kandidaat met deze titel in dat jaar")
+        return Choice(None, list_options(candidates, title), "geen kandidaat met deze titel in dat jaar")
     if len(matching) == 1:
         return Choice(matching[0], reason="titel komt overeen")
     if len(matching) > 1:
-        return Choice(None, tuple(matching)[:10], "meerdere kandidaten met deze titel; geef een jaar op")
-    return Choice(None, tuple(candidates)[:10], "geen kandidaat met deze titel")
+        return Choice(None, list_options(candidates, title), "meerdere kandidaten met deze titel; geef een jaar op")
+    return Choice(None, list_options(candidates, title), "geen kandidaat met deze titel")
 
 
 def merge_ids(base: ProviderIds, extra: ProviderIds) -> ProviderIds:
@@ -189,14 +204,13 @@ class IdentificationService:
         return tuple(enriched)
 
     @staticmethod
-    def all_options(result: "Identification", limit: int = 15) -> tuple[Candidate, ...]:
-        """Alle kandidaten met (ongeveer) deze titel bij de eerste bruikbare primaire provider."""
+    @staticmethod
+    def all_options(result: "Identification", limit: int = 20) -> tuple[Candidate, ...]:
+        """Kandidaten voor de keuzelijst bij de eerste bruikbare primaire provider."""
         for provider in PRIMARY_ORDER[result.kind]:
             search = result.searches.get(provider)
-            if search is None or not search.ok:
-                continue
-            matching = tuple(c for c in search.value if titles_match(c.title, result.title) or titles_match(c.original_title, result.title))
-            return (matching or search.value)[:limit]
+            if search is not None and search.ok:
+                return list_options(search.value, result.title, limit)
         return result.options
 
     def _complete(self, kind, title, year, chosen, options, searches, notes, cancel, user_choice: bool = False) -> "Identification":
