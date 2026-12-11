@@ -19,6 +19,7 @@ def transport() -> FakeTransport:
             .add("GET", "/", resp(200, fixture("omdb/search_movie.json")))
             .add("POST", "/v4/login", resp(200, fixture("tvdb/login.json")))
             .add("GET", "/3/configuration", resp(200, {"images": {}}))
+            .add("GET", "/shows/1", resp(200, {"id": 1, "name": "Under the Dome"}))
             .add("GET", "/v4/series/81189/episodes/official", resp(200, fixture("tvdb/episodes_s1_page1.json"))))
 
 
@@ -70,7 +71,7 @@ def test_cli_zonder_sleutels_meldt_per_provider():
 
 def test_cli_status():
     code, out = run(["status"])
-    assert code == 0 and out.count(" OK") == 3
+    assert code == 0 and out.count(" OK") == 4 and "[TVMAZE] OK" in out
 
 
 def test_cli_ongeldig_imdb():

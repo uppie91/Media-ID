@@ -1,6 +1,6 @@
 # Media-ID
 
-Desktopapplicatie (PySide6) die mediabestanden identificeert en metadata toevoegt uit TMDb, TVDB en OMDb.
+Desktopapplicatie (PySide6) die mediabestanden identificeert en metadata toevoegt uit TMDb, TVDB en OMDb (TVMaze als controle/terugval voor series).
 Dit is de herbouw volgens [`Rebuild-instructions/APP_REBUILD_SPECIFICATION.md`](Rebuild-instructions/APP_REBUILD_SPECIFICATION.md).
 De map `Oude code/` dient alleen als referentie en wordt door de nieuwe code nooit geïmporteerd.
 
@@ -50,8 +50,10 @@ media-id query afleveringen --imdb tt0303461 --seizoen 1 --vergelijk   # provide
 media-id controle series                                                # vaste lijst lastige series tegen de echte API's
 ```
 
-Seizoenen: seizoen 0 is altijd *specials*, de rest zijn reguliere seizoenen. TVDB (primair) en TMDb
-geven elk een eigen seizoen-ID; OMDb kent geen seizoen-ID's en geen specials en laat alleen zien of het
+Seizoenen: seizoen 0 is altijd *specials*, de rest zijn reguliere seizoenen. TVDB (primair), TMDb en
+TVMaze geven elk een eigen seizoen-ID. Het aantal afleveringen per seizoen wordt tussen TVDB, TMDb en
+TVMaze vergeleken; een verschil verschijnt als waarschuwing. TVMaze kent geen seizoen 0 (specials staan
+daar binnen de gewone seizoenen); OMDb kent geen seizoen-ID's en geen specials en laat alleen zien of het
 seizoen bestaat. Met `--volgorde dvd|absolute` wordt alleen TVDB gebruikt. Bestaat een seizoen niet in
 de gevraagde volgorde maar wel in een andere, dan wordt dat gemeld en niet stilzwijgend overgenomen.
 Komt een seizoennummer twee keer voor, dan wordt er geen ID gekozen en zie je beide kandidaten.
@@ -71,6 +73,7 @@ beantwoorden). Met `--json` krijg je dezelfde gegevens als JSON, met `-v` de HTT
 | TMDb | films en series zoeken/details, seizoenen, afleveringen | alleen `official` |
 | OMDb | IMDb-ID, IMDb-rating/stemmen, afleveringen per seizoen | alleen `official`, geen specials |
 | TVDB | series zoeken/details, seizoenen en afleveringen | `official`, `dvd`, `absolute` |
+| TVMaze | controle/terugval: serie op IMDb/TVDB-ID, seizoen-ID's, afleveringen. Geen sleutel nodig; max. 20 verzoeken per 10 s | alleen `official`, geen seizoen 0 |
 
 ## API-sleutels
 

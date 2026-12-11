@@ -94,6 +94,7 @@ def merge_ids(base: ProviderIds, extra: ProviderIds) -> ProviderIds:
         imdb=base.imdb or extra.imdb,
         tmdb=base.tmdb if base.tmdb is not None else extra.tmdb,
         tvdb=base.tvdb if base.tvdb is not None else extra.tvdb,
+        tvmaze=base.tvmaze if base.tvmaze is not None else extra.tvmaze,
     )
 
 

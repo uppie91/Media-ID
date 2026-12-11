@@ -112,9 +112,11 @@ def test_serie_krijgt_tvdb_en_imdb():
          .add("GET", "/", omdb_router({"tt0903747": fixture("omdb/series.json")}, {}))
          .add("POST", "/v4/login", resp(200, fixture("tvdb/login.json")))
          .add("GET", "/v4/search", resp(200, fixture("tvdb/search_series.json")))
-         .add("GET", "/v4/series/81189/extended", resp(200, fixture("tvdb/series_extended.json"))))
+         .add("GET", "/v4/series/81189/extended", resp(200, fixture("tvdb/series_extended.json")))
+         .add("GET", "/search/shows", resp(200, fixture("tvmaze/search_shows.json")))
+         .add("GET", "/lookup/shows", resp(200, fixture("tvmaze/show.json"))))
     result = IdentificationService(fast_service(KEYS, t)).identify(MediaKind.SERIES, "Breaking Bad", 2008)
-    assert result.ids == ProviderIds(imdb="tt0903747", tmdb=1396, tvdb=81189)
+    assert result.ids == ProviderIds(imdb="tt0903747", tmdb=1396, tvdb=81189, tvmaze=169)
     assert all(result.details[p].ok for p in ProviderName)
 
 

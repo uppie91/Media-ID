@@ -25,6 +25,7 @@ class ProviderName(str, Enum):
     TMDB = "tmdb"
     OMDB = "omdb"
     TVDB = "tvdb"
+    TVMAZE = "tvmaze"
 
 
 class SeasonOrder(str, Enum):
@@ -65,9 +66,10 @@ class ProviderIds:
     imdb: str | None = None
     tmdb: int | None = None
     tvdb: int | None = None
+    tvmaze: int | None = None
 
     def is_empty(self) -> bool:
-        return self.imdb is None and self.tmdb is None and self.tvdb is None
+        return self.imdb is None and self.tmdb is None and self.tvdb is None and self.tvmaze is None
 
 
 @dataclass(frozen=True)

@@ -10,9 +10,11 @@ from media_tools.infrastructure.http import HttpClient, RequestsTransport, Trans
 from media_tools.infrastructure.providers.omdb import OMDbProvider
 from media_tools.infrastructure.providers.tmdb import TMDbProvider
 from media_tools.infrastructure.providers.tvdb import TVDBProvider
+from media_tools.infrastructure.providers.tvmaze import TVMazeProvider
 
 # Startwaarden (spec §3.9.9): voorstellen, geen gemeten optimum.
-MIN_INTERVAL = {"tmdb": 0.25, "omdb": 0.5, "tvdb": 0.4}
+# TVMaze: max. 20 verzoeken per 10 s; 0,5 s interval blijft daar ruim onder.
+MIN_INTERVAL = {"tmdb": 0.25, "omdb": 0.5, "tvdb": 0.4, "tvmaze": 0.5}
 
 
 HttpFactory = Callable[[str, Transport], HttpClient]
@@ -29,6 +31,7 @@ def build_providers(credentials: Credentials, transport: Transport | None = None
         TMDbProvider(make("tmdb", transport), token=credentials.tmdb_token, api_key=credentials.tmdb_api_key),
         OMDbProvider(make("omdb", transport), api_key=credentials.omdb_api_key),
         TVDBProvider(make("tvdb", transport), api_key=credentials.tvdb_api_key, pin=credentials.tvdb_pin),
+        TVMazeProvider(make("tvmaze", transport)),
     ]
 
 

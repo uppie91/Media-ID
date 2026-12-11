@@ -9,6 +9,7 @@ from media_tools.domain.models import CancelToken, LookupResult, LookupStatus, M
 from media_tools.infrastructure.providers.omdb import OMDbProvider
 from media_tools.infrastructure.providers.tmdb import TMDbProvider
 from media_tools.infrastructure.providers.tvdb import TVDBProvider
+from media_tools.infrastructure.providers.tvmaze import TVMazeProvider
 from tests.fakes import FakeTransport, fixture, make_http, network_down, resp
 
 IDS = ProviderIds(imdb="tt0903747", tmdb=1396, tvdb=81189)
@@ -20,6 +21,8 @@ def build(kind: str, transport: FakeTransport, configured: bool = True):
         return TMDbProvider(http, token="tok" if configured else None)
     if kind == "omdb":
         return OMDbProvider(http, api_key="key" if configured else None)
+    if kind == "tvmaze":
+        return TVMazeProvider(http)  # geen sleutel nodig
     if configured:  # TVDB logt eerst in
         transport.routes.setdefault(("POST", "/v4/login"), resp(200, fixture("tvdb/login.json")))
     return TVDBProvider(http, api_key="key" if configured else None)
@@ -35,7 +38,8 @@ CALLS = {
     "episodes": lambda p, c=None: p.get_episodes(IDS, 1, SeasonOrder.OFFICIAL, cancel=c),
 }
 
-PROVIDERS = ["tmdb", "omdb", "tvdb"]
+PROVIDERS = ["tmdb", "omdb", "tvdb", "tvmaze"]
+KEYED = ["tmdb", "omdb", "tvdb"]
 
 
 @pytest.mark.parametrize("kind", PROVIDERS)
@@ -43,7 +47,7 @@ def test_voldoet_aan_protocol(kind):
     assert isinstance(build(kind, FakeTransport()), MetadataProvider)
 
 
-@pytest.mark.parametrize("kind", PROVIDERS)
+@pytest.mark.parametrize("kind", KEYED)
 @pytest.mark.parametrize("call", CALLS)
 def test_zonder_sleutel_geen_netwerk(kind, call):
     transport = FakeTransport()
