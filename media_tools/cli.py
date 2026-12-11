@@ -44,7 +44,7 @@ from media_tools.domain.models import (
     SeasonOrder,
     normalize_imdb_id,
 )
-from media_tools.domain.titles import qualifier_year
+from media_tools.domain.titles import format_title_year
 from media_tools.infrastructure.config.credentials import (
     CredentialsError,
     default_secrets_path,
@@ -119,16 +119,9 @@ def _ids_text(ids: ProviderIds) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _title_year(title: str, year: int | None) -> str:
-    """'Titel (jaar)' zonder het jaar te herhalen als de titel al op '(jaar)' eindigt (TVDB-stijl)."""
-    if year is not None and qualifier_year(title) == year:
-        return title
-    return f"{title} ({year or '?'})"
-
-
 def _line(item: Any) -> str:
     if isinstance(item, Candidate):
-        return f"{_title_year(item.title, item.year)}  {_ids_text(item.ids)}"
+        return f"{format_title_year(item.title, item.year)}  {_ids_text(item.ids)}"
     if isinstance(item, (MovieRecord, SeriesRecord)):
         extra = []
         if item.rating is not None:
@@ -139,7 +132,7 @@ def _line(item: Any) -> str:
             extra.append(f"{item.season_count} {'seizoen' if item.season_count == 1 else 'seizoenen'}")
         if item.genres:
             extra.append(", ".join(item.genres))
-        return f"{_title_year(item.title, item.year)}  {_ids_text(item.ids)}" + (f"\n      {' | '.join(extra)}" if extra else "")
+        return f"{format_title_year(item.title, item.year)}  {_ids_text(item.ids)}" + (f"\n      {' | '.join(extra)}" if extra else "")
     if isinstance(item, SeasonRecord):
         return f"Seizoen {item.number:>2}  [{item.order.value}]" + (f"  id={item.provider_season_id}" if item.provider_season_id else "") + (f"  {item.name}" if item.name else "")
     if isinstance(item, EpisodeRecord):
@@ -259,7 +252,7 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
         return 0 if result.status is LookupStatus.FOUND else 1
     if result.chosen is not None:
         c = result.chosen
-        print(f"Gevonden: {c.title} ({c.year or '?'})", file=out)
+        print(f"Gevonden: {format_title_year(c.title, c.year)}", file=out)
         print(f"ID's:     {_ids_text(result.ids) or '-'}", file=out)
     else:
         print(f"Niet eenduidig geïdentificeerd: {args.titel}" + (f" ({args.jaar})" if args.jaar else ""), file=out)

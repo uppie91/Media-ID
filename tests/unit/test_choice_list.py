@@ -107,3 +107,15 @@ def test_jaar_niet_dubbel_bij_tvdb_titel():
     assert _line(record).startswith("Doctor Who (2005)  tvdb=78804")
     other = SeriesRecord(ProviderName.TVDB, "Shameless (US)", 2011, ProviderIds(tvdb=161511))
     assert _line(other).startswith("Shameless (US) (2011)")
+
+
+def test_gevonden_regel_zonder_dubbel_jaar():
+    tvdb_only = Credentials(tvdb_api_key="v")
+    t = (FakeTransport()
+         .add("POST", "/v4/login", resp(200, {"data": {"token": "T"}}))
+         .add("GET", "/v4/search", resp(200, {"data": [{"tvdb_id": "78804", "name": "Doctor Who (2005)", "year": "2005"}]}))
+         .add("GET", "/v4/series/78804/extended", resp(200, {"data": {"id": 78804, "name": "Doctor Who (2005)", "year": "2005", "seasons": []}})))
+    out = io.StringIO()
+    main(["query", "serie", "Doctor Who", "--jaar", "2005"], service=fast_service(tvdb_only, t), out=out)
+    assert "Gevonden: Doctor Who (2005)\n" in out.getvalue()
+    assert "(2005) (2005)" not in out.getvalue()
