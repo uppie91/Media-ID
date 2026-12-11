@@ -147,22 +147,32 @@ def dw_season():
 
 def test_specials_alleen_echte_met_tvdb_nummering_en_gekoppelde_ids():
     r = EpisodeService(dw_specials(MAZE_OK)).episodes(dw_season())
-    assert [ln.number for ln in r.lines] == [2]
+    assert [ln.number for ln in r.lines] == [2, 5]  # The Infinite Quest telt mee (Jeroen)
     line = r.lines[0]
     assert line.ids == {"tvdb": 311603, "tmdb": 1001, "tvmaze": 51}  # TMDb nummert hem E07: koppeling op datum/titel
     assert r.language == "en"
     reasons = {ln.number: ln.note for ln in r.extras}
     assert reasons[1] == "korter dan 40 min"
     assert reasons[3] == "korter dan 40 min"
-    assert reasons[5].startswith("handmatig uitgesloten")  # The Infinite Quest
-    assert any("1 echte specials; 3 extra's" in n for n in r.notes)
-    assert any("The Infinite Quest: handmatig uitgesloten" in n for n in r.notes)
+    assert any("2 echte specials; 2 extra's" in n for n in r.notes)
 
 
 def test_specials_zonder_tvmaze_niet_gefilterd_maar_gemeld():
     r = EpisodeService(dw_specials(LookupResult(MZ, LookupStatus.UNAVAILABLE, None, "time-out"))).episodes(dw_season())
     assert len(r.lines) == 4 and not r.extras
     assert any("TVMaze niet beschikbaar" in w for w in r.warnings)
+
+
+def test_handmatige_uitzondering_wordt_toegepast_en_gemeld():
+    from media_tools.application.services.specials import classify
+
+    tv = (special(5, "The Infinite Quest", "2007-06-30", 902, 47), special(9, "Kort", "2008-01-01", 903, 5))
+    mz = (maze_special("The Infinite Quest", "2007-06-30", "significant_special", 53, 47),)
+    overrides = {"uitsluiten": [{"titel": "The Infinite Quest", "jaar": 2007, "reden": "test"}],
+                 "toevoegen": [{"titel": "Kort", "reden": "toch special"}]}
+    verdicts = {v.episode.number: v for v in classify(tv, mz, (), overrides)}
+    assert not verdicts[5].is_special and verdicts[5].reason == "handmatig uitgesloten: test"
+    assert verdicts[9].is_special and verdicts[9].reason == "handmatig toegevoegd: toch special"
 
 
 def test_cli_toont_extras_met_reden():
@@ -172,8 +182,8 @@ def test_cli_toont_extras_met_reden():
     out = io.StringIO()
     _print_episodes("Doctor Who (2005)", r, out, show_extras=True)
     text = out.getvalue()
-    assert "1 special" in text and "Extra's in seizoen 0 (3)" in text
-    assert "handmatig uitgesloten: animatieverhaal" in text
+    assert "2 specials" in text and "Extra's in seizoen 0 (2)" in text
+    assert "korter dan 40 min" in text
     out = io.StringIO()
     _print_episodes("Doctor Who (2005)", r, out)
     assert "Extra's in seizoen 0" not in out.getvalue() and "tonen met --extras" in out.getvalue()

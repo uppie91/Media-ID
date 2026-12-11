@@ -3,9 +3,7 @@
   "series": {
     "78804": {
       "naam": "Doctor Who (2005)",
-      "uitsluiten": [
-        {"titel": "The Infinite Quest", "jaar": 2007, "reden": "animatieverhaal (uit Totally Doctor Who), geen tv-special"}
-      ],
+      "uitsluiten": [],
       "toevoegen": []
     }
   }

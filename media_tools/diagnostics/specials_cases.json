@@ -5,10 +5,11 @@
       "titel": "Doctor Who",
       "jaar": 2005,
       "imdb": "tt0436992",
-      "bron": "lijst van Jeroen, 11-12-2026 (22 specials t/m 2022)",
+      "bron": "lijst van Jeroen, 11-12-2026 (23 specials t/m 2022)",
       "specials": [
         {"nr": 2, "titel": "The Christmas Invasion", "jaar": 2005, "tvdb": 311603},
         {"nr": 4, "titel": "The Runaway Bride", "jaar": 2006, "tvdb": 306978},
+        {"nr": 5, "titel": "The Infinite Quest", "jaar": 2007, "tvdb": null, "opmerking": "animatieverhaal tijdens Series 3; telt als special (Jeroen, 11-12-2026); TVDB-ID nog invullen"},
         {"nr": 7, "titel": "Voyage of the Damned", "jaar": 2007, "tvdb": 334734},
         {"nr": 9, "titel": "The Next Doctor", "jaar": 2008, "tvdb": 373854},
         {"nr": 13, "titel": "Planet of the Dead", "jaar": 2009, "tvdb": 450701},

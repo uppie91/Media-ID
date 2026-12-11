@@ -148,7 +148,14 @@ def run_specials_check(service, out: TextIO, path: Path | None = None, verbose: 
         for name, result in (("TMDb", tmdb), ("TVMaze", maze)):
             if result is None or not result.ok:
                 print(f"  ! {name}: geen specials ({result.status.value if result else 'niet beschikbaar'}); dat signaal telt als 'nee'", file=out)
-        expected_ids = {s["tvdb"] for s in case["specials"]}
+        for s in case["specials"]:
+            if s.get("tvdb") is None:  # ID nog onbekend: zoek op titel (en jaar) in TVDB seizoen 0
+                hit = next((e for e in tvdb.value if e.title and titles_match(s.get("titel", ""), e.title)
+                            and (s.get("jaar") is None or (e.aired or "")[:4] == str(s["jaar"]))), None)
+                if hit is not None:
+                    s["tvdb"] = hit.provider_episode_id
+                    print(f"  - '{s.get('titel')}' heeft in de lijst nog geen ID; TVDB: S00E{hit.number:02d} met ID {hit.provider_episode_id}", file=out)
+        expected_ids = {s["tvdb"] for s in case["specials"] if s.get("tvdb") is not None}
         rows = collect(tvdb.value, maze.value if maze is not None and maze.ok else (), tmdb.value if tmdb is not None and tmdb.ok else (), expected_ids)
         print(f"  TVDB seizoen 0: {len(rows)} afleveringen, waarvan {sum(r.expected for r in rows)} echte specials volgens de lijst"
               f" ({len(expected_ids)} verwacht)\n", file=out)
