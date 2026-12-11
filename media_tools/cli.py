@@ -385,13 +385,41 @@ def _choose_season(args, label, overview: SeasonOverview, out: TextIO, ask) -> i
     return overview.rows[int(answer) - 1].number
 
 
+def _without_empty_specials(overview: SeasonOverview, seasons: SeasonService, service) -> SeasonOverview:
+    """Haal seizoen 0 uit de keuzelijst als het geen echte specials bevat.
+
+    TVDB is leidend voor de seizoensindeling: heeft TVDB geen seizoen 0, dan staan eventuele
+    specials in de gewone seizoenen. Heeft TVDB wel een seizoen 0 maar blijft er na het filteren
+    niets over (alleen making-ofs, minisodes, ...), dan is er ook niets om te kiezen.
+    """
+    from dataclasses import replace
+
+    row = next((r for r in overview.rows if r.number == 0), None)
+    if row is None:
+        return overview
+    tvdb = overview.results.get(ProviderName.TVDB)
+    if tvdb is not None and tvdb.ok and not row.by_provider.get(ProviderName.TVDB):
+        reason = "TVDB heeft geen seizoen 0 voor deze serie"
+    else:
+        season = seasons.season(overview.series_ids, 0, overview.order)
+        if season.status is not LookupStatus.FOUND or season.ambiguous:
+            return overview
+        episodes = EpisodeService(service).episodes(season)
+        if episodes.lines or episodes.status is not LookupStatus.FOUND and not episodes.extras:
+            return overview
+        reason = f"alleen extra's ({len(episodes.extras)}), geen echte specials"
+    rows = tuple(r for r in overview.rows if r.number != 0)
+    return replace(overview, rows=rows, notes=(*overview.notes, f"Seizoen 0 niet in de lijst: {reason}"))
+
+
 def _episode_query(args, series_ids, label, service, seasons: SeasonService, out: TextIO, ask, order: SeasonOrder) -> int:
     number = args.seizoen
     if number is None:
         if args.json:
             print("Geef bij --json ook --seizoen N op.", file=sys.stderr)
             return 2
-        number = _choose_season(args, label, seasons.overview(series_ids, order), out, ask)
+        overview = _without_empty_specials(seasons.overview(series_ids, order), seasons, service)
+        number = _choose_season(args, label, overview, out, ask)
         if number is None:
             return 1
     season = seasons.season(series_ids, number, order)

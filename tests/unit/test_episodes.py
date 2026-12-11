@@ -268,3 +268,45 @@ def test_cli_zonder_terminal_vraagt_om_seizoen():
 def test_cli_ongeldig_volgnummer():
     code, out = run(["query", "serie", "Breaking Bad", "--jaar", "2008", "--afleveringen"], answers=["99"])
     assert code == 1 and "geen geldig volgnummer" in out
+
+
+# --- seizoen 0 alleen in de keuzelijst als er echte specials zijn -----------------
+
+def _overview(with_tvdb_s0=True):
+    from media_tools.application.services.season_service import SeasonOverview, SeasonRow
+
+    tv0 = (SeasonRecord(TV, 0, SeasonOrder.OFFICIAL, 500),) if with_tvdb_s0 else ()
+    rows = (SeasonRow(0, "specials", {TV: tv0, TM: (SeasonRecord(TM, 0, SeasonOrder.OFFICIAL, 600),)}),
+            SeasonRow(1, "regulier", {TV: (SeasonRecord(TV, 1, SeasonOrder.OFFICIAL, 501),), TM: (SeasonRecord(TM, 1, SeasonOrder.OFFICIAL, 601),)}))
+    results = {TV: LookupResult(TV, LookupStatus.FOUND, ()), TM: LookupResult(TM, LookupStatus.FOUND, ())}
+    return SeasonOverview(SeasonOrder.OFFICIAL, DW, rows, results)
+
+
+class FakeSeasons:
+    def season(self, ids, number, order=SeasonOrder.OFFICIAL, cancel=None):
+        return dw_season()
+
+
+def test_keuzelijst_zonder_seizoen_0_als_tvdb_het_niet_heeft():
+    from media_tools.cli import _without_empty_specials
+
+    o = _without_empty_specials(_overview(with_tvdb_s0=False), FakeSeasons(), dw_specials(MAZE_OK))
+    assert [r.number for r in o.rows] == [1]
+    assert any("TVDB heeft geen seizoen 0" in n for n in o.notes)
+
+
+def test_keuzelijst_zonder_seizoen_0_als_er_alleen_extras_zijn():
+    from media_tools.cli import _without_empty_specials
+
+    service = dw_specials(MAZE_OK)
+    service.results = {**service.results, TV: ok(TV, special(1, "Children in Need: Born Again", "2005-11-18", 900, 8))}
+    o = _without_empty_specials(_overview(), FakeSeasons(), service)
+    assert [r.number for r in o.rows] == [1]
+    assert any("alleen extra's (1)" in n for n in o.notes)
+
+
+def test_keuzelijst_houdt_seizoen_0_met_echte_specials():
+    from media_tools.cli import _without_empty_specials
+
+    o = _without_empty_specials(_overview(), FakeSeasons(), dw_specials(MAZE_OK))
+    assert [r.number for r in o.rows] == [0, 1]
