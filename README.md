@@ -52,6 +52,6 @@ beantwoorden). Met `--json` krijg je dezelfde gegevens als JSON, met `-v` de HTT
 
 ## API-sleutels
 
-Sleutels staan nooit in deze repository. De app leest ze uit `%APPDATA%\Media-ID\secrets.json` (buiten de repo, aan te maken met `media-id config init`);
+Sleutels staan nooit in deze repository. De app leest ze uit `secrets.json` in de applicatiemap (bijv. `D:\PyProjects\Media-ID`, aan te maken met `media-id config init`). Dat bestand staat in `.gitignore` en wordt dus nooit gecommit;
 omgevingsvariabelen uit `.env.example` gaan daarvoor. Afwijking van spec §3.7/§3.12: op verzoek van de eigenaar
 een lokaal configbestand in plaats van `keyring`.

@@ -2,7 +2,7 @@
 
 Volgorde (eerste niet-lege waarde wint):
 1. omgevingsvariabelen ``MEDIA_ID_*`` (handig voor tests en de commandline);
-2. ``secrets.json`` in de app-datamap (Windows: ``%APPDATA%\\Media-ID``).
+2. ``secrets.json`` in de applicatiemap (bijv. ``D:\\PyProjects\\Media-ID``); staat in ``.gitignore``.
 
 Sleutelwaarden worden nooit gelogd of in foutmeldingen opgenomen.
 """
@@ -11,12 +11,10 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-APP_DIR_NAME = "Media-ID"
 SECRETS_FILE_NAME = "secrets.json"
 
 # veld -> (sleutel in secrets.json, omgevingsvariabele)
@@ -54,21 +52,19 @@ class Credentials:
         return {f.name: bool(getattr(self, f.name)) for f in fields(self)}
 
 
-def default_app_dir(env: Mapping[str, str] | None = None) -> Path:
-    env = os.environ if env is None else env
-    if sys.platform.startswith("win") or env.get("APPDATA"):
-        base = env.get("APPDATA")
-        if base:
-            return Path(base) / APP_DIR_NAME
-        return Path.home() / "AppData" / "Roaming" / APP_DIR_NAME
-    base = env.get("XDG_CONFIG_HOME")
-    return (Path(base) if base else Path.home() / ".config") / APP_DIR_NAME
+def application_dir() -> Path:
+    """De applicatiemap: de map waarin het pakket ``media_tools`` staat (bijv. ``D:\\PyProjects\\Media-ID``).
+
+    Bewust niet de huidige werkmap: die verschilt als de app via een snelkoppeling of vanuit een
+    andere map wordt gestart. Start je vanuit de applicatiemap, dan is het hetzelfde.
+    """
+    return Path(__file__).resolve().parents[3]
 
 
 def default_secrets_path(env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     override = env.get("MEDIA_ID_SECRETS_FILE")
-    return Path(override) if override else default_app_dir(env) / SECRETS_FILE_NAME
+    return Path(override) if override else application_dir() / SECRETS_FILE_NAME
 
 
 def _clean(value: object) -> str | None:

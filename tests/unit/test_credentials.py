@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -64,8 +65,19 @@ def test_template_overschrijft_nooit(tmp_path):
     assert "bewaard" in path.read_text(encoding="utf-8")
 
 
-def test_standaardpad_windows_appdata(tmp_path):
-    assert default_secrets_path({"APPDATA": str(tmp_path)}) == tmp_path / "Media-ID" / "secrets.json"
+def test_standaardpad_is_applicatiemap():
+    import media_tools
+
+    app_dir = Path(media_tools.__file__).resolve().parent.parent
+    assert default_secrets_path({}) == app_dir / "secrets.json"
+
+
+def test_secrets_json_staat_in_gitignore():
+    import media_tools
+
+    gitignore = Path(media_tools.__file__).resolve().parent.parent / ".gitignore"
+    regels = gitignore.read_text(encoding="utf-8").splitlines()
+    assert "secrets.json" in regels
 
 
 def test_standaardpad_override(tmp_path):
