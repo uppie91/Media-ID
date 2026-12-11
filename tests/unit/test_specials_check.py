@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import json
 
-from media_tools.diagnostics.specials_check import collect, load_cases, run_specials_check, score
+from media_tools.diagnostics.specials_check import collect, load_cases, run_specials_check, score, verify_reference
 from media_tools.domain.models import EpisodeRecord, LookupResult, LookupStatus, ProviderName
 from media_tools.infrastructure.providers.tvdb import TVDBProvider
 from media_tools.infrastructure.providers.tvmaze import TVMazeProvider
@@ -146,3 +146,17 @@ def test_tvmaze_specials_ophalen():
     specials = TVMazeProvider(make_http(t, "tvmaze")).get_specials(ProviderIds(tvmaze=169)).value
     assert [(s.title, s.special_type) for s in specials] == [("Minisode", "insignificant_special")]
     assert t.requests[-1].params == {"specials": 1}
+
+
+def test_referentielijst_wordt_zelf_gecontroleerd():
+    specials = [
+        {"nr": 2, "titel": "The Christmas Invasion", "tvdb": 311603},          # klopt
+        {"nr": 3, "titel": "The Runaway Bride", "tvdb": 306978},               # nummer wijkt af
+        {"nr": 5, "titel": "Attack of the Graske", "tvdb": 902},               # ID hoort bij Time Crash
+        {"nr": 9, "titel": "Doctor Who Confidential: A New Dimension", "tvdb": 1},  # ID bestaat niet
+    ]
+    problems = verify_reference(specials, TVDB_S0)
+    assert len(problems) == 3
+    assert "nummer: 'The Runaway Bride' (ID 306978) is bij TVDB S00E04, lijst zegt E03" in problems
+    assert any(p.startswith("titel: ID 902 is bij TVDB 'Time Crash'") and "S00E03 met ID 901" in p for p in problems)
+    assert any(p.startswith("ID 1 (") and "S00E01 met ID 900" in p for p in problems)

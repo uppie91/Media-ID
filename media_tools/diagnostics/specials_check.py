@@ -118,6 +118,30 @@ def collect(tvdb: tuple[EpisodeRecord, ...], tvmaze: tuple[EpisodeRecord, ...], 
     ]
 
 
+def verify_reference(specials: list[dict[str, Any]], tvdb: tuple[EpisodeRecord, ...]) -> list[str]:
+    """Controleer de referentielijst zelf: bestaat elk ID, hoort de titel erbij, klopt het nummer?
+
+    Bij een onbekend of verkeerd ID wordt de TVDB-aflevering met dezelfde titel voorgesteld.
+    """
+    by_id = {e.provider_episode_id: e for e in tvdb}
+    problems = []
+    for s in specials:
+        e = by_id.get(s.get("tvdb"))
+        want = s.get("titel")
+        if e is None:
+            alt = next((x for x in tvdb if want and x.title and titles_match(want, x.title)), None)
+            hint = f"; TVDB heeft '{want}' als S00E{alt.number:02d} met ID {alt.provider_episode_id}" if alt else ""
+            problems.append(f"ID {s.get('tvdb')} ({want}) bestaat niet in TVDB seizoen 0{hint}")
+            continue
+        if want and e.title and not titles_match(want, e.title):
+            alt = next((x for x in tvdb if x.title and titles_match(want, x.title)), None)
+            hint = f"; '{want}' is S00E{alt.number:02d} met ID {alt.provider_episode_id}" if alt else ""
+            problems.append(f"titel: ID {e.provider_episode_id} is bij TVDB '{e.title}', niet '{want}'{hint}")
+        if s.get("nr") is not None and s["nr"] != e.number:
+            problems.append(f"nummer: '{e.title}' (ID {e.provider_episode_id}) is bij TVDB S00E{e.number:02d}, lijst zegt E{s['nr']:02d}")
+    return problems
+
+
 @dataclass(frozen=True)
 class RuleScore:
     name: str
@@ -172,10 +196,16 @@ def run_specials_check(service, out: TextIO, path: Path | None = None, verbose: 
         rows = collect(tvdb.value, maze.value if maze is not None and maze.ok else (), tmdb.value if tmdb is not None and tmdb.ok else (), expected_ids)
         print(f"  TVDB seizoen 0: {len(rows)} afleveringen, waarvan {sum(r.expected for r in rows)} echte specials volgens de lijst"
               f" ({len(expected_ids)} verwacht)\n", file=out)
-        missing = expected_ids - {r.episode.provider_episode_id for r in rows}
-        if missing:
-            print(f"  ! niet gevonden in TVDB seizoen 0: {sorted(missing)}", file=out)
-            status = 1
+        problems = verify_reference(case["specials"], tvdb.value)
+        if problems:
+            print("  Controle van de referentielijst (ID, titel en nummer tegen TVDB):", file=out)
+            for p in problems:
+                print(f"    ! {p}", file=out)
+            if any(p.startswith(("ID ", "titel")) for p in problems):
+                status = 1
+        else:
+            print("  Referentielijst klopt: alle ID's bestaan in TVDB seizoen 0 met dezelfde titel en hetzelfde nummer.", file=out)
+        print(file=out)
 
         print(f"  {'echt':4} {'nr':>4}  {'titel':38} {'datum':10} {'min':>4} {'vóór':>6} {'na':>3} {'film':4}  {'tvmaze':22} tmdb", file=out)
         for r in rows:
