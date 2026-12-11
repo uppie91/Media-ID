@@ -113,6 +113,7 @@ class TMDbProvider(BaseProvider):
                 year=parse_year(item.get("release_date") if kind is MediaKind.MOVIE else item.get("first_air_date")),
                 ids=ProviderIds(tmdb=int(item["id"])),
                 overview=as_text(item.get("overview")),
+                original_title=as_text(item.get("original_title") or item.get("original_name")),
             )
             for item in data["results"]
         )
@@ -136,6 +137,7 @@ class TMDbProvider(BaseProvider):
                 genres=tuple(g["name"] for g in data.get("genres") or []),
                 rating=as_float(data.get("vote_average")),
                 votes=as_int(data.get("vote_count")),
+                original_title=as_text(data.get("original_title")),
             )
         )
 
@@ -154,6 +156,7 @@ class TMDbProvider(BaseProvider):
                 rating=as_float(data.get("vote_average")),
                 votes=as_int(data.get("vote_count")),
                 season_count=as_int(data.get("number_of_seasons")),
+                original_title=as_text(data.get("original_name")),
             )
         )
 

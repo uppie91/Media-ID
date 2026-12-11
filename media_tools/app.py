@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.infrastructure.config.credentials import Credentials
 from media_tools.infrastructure.http import HttpClient, RequestsTransport, Transport
@@ -13,17 +15,24 @@ from media_tools.infrastructure.providers.tvdb import TVDBProvider
 MIN_INTERVAL = {"tmdb": 0.25, "omdb": 0.5, "tvdb": 0.4}
 
 
-def build_providers(credentials: Credentials, transport: Transport | None = None):
+HttpFactory = Callable[[str, Transport], HttpClient]
+
+
+def _default_http(name: str, transport: Transport) -> HttpClient:
+    return HttpClient(name, transport, min_interval=MIN_INTERVAL[name])
+
+
+def build_providers(credentials: Credentials, transport: Transport | None = None, http_factory: HttpFactory | None = None):
     transport = transport or RequestsTransport()
+    make = http_factory or _default_http
     return [
-        TMDbProvider(HttpClient("tmdb", transport, min_interval=MIN_INTERVAL["tmdb"]),
-                     token=credentials.tmdb_token, api_key=credentials.tmdb_api_key),
-        OMDbProvider(HttpClient("omdb", transport, min_interval=MIN_INTERVAL["omdb"]),
-                     api_key=credentials.omdb_api_key),
-        TVDBProvider(HttpClient("tvdb", transport, min_interval=MIN_INTERVAL["tvdb"]),
-                     api_key=credentials.tvdb_api_key, pin=credentials.tvdb_pin),
+        TMDbProvider(make("tmdb", transport), token=credentials.tmdb_token, api_key=credentials.tmdb_api_key),
+        OMDbProvider(make("omdb", transport), api_key=credentials.omdb_api_key),
+        TVDBProvider(make("tvdb", transport), api_key=credentials.tvdb_api_key, pin=credentials.tvdb_pin),
     ]
 
 
-def build_query_service(credentials: Credentials, transport: Transport | None = None) -> MetadataQueryService:
-    return MetadataQueryService(build_providers(credentials, transport))
+def build_query_service(
+    credentials: Credentials, transport: Transport | None = None, http_factory: HttpFactory | None = None
+) -> MetadataQueryService:
+    return MetadataQueryService(build_providers(credentials, transport, http_factory))

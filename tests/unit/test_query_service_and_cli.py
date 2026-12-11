@@ -5,11 +5,10 @@ import json
 
 import pytest
 
-from media_tools.app import build_query_service
 from media_tools.cli import main
 from media_tools.domain.models import CancelToken, LookupStatus, MediaKind, ProviderName
 from media_tools.infrastructure.config.credentials import Credentials
-from tests.fakes import FakeTransport, fixture, resp
+from tests.fakes import FakeTransport, fast_service, fixture, resp
 
 ALL_KEYS = Credentials(tmdb_token="t", omdb_api_key="o", tvdb_api_key="v")
 
@@ -25,19 +24,19 @@ def transport() -> FakeTransport:
 
 def run(argv, creds=ALL_KEYS, t=None):
     out = io.StringIO()
-    code = main(argv, service=build_query_service(creds, t or transport()), out=out)
+    code = main(argv, service=fast_service(creds, t or transport()), out=out)
     return code, out.getvalue()
 
 
 def test_service_vraagt_elke_provider_apart():
-    service = build_query_service(ALL_KEYS, transport())
+    service = fast_service(ALL_KEYS, transport())
     results = service.search(MediaKind.MOVIE, "The Matrix", 1999)
     assert results[ProviderName.TMDB].ok and results[ProviderName.OMDB].ok
     assert results[ProviderName.TVDB].status is LookupStatus.UNSUPPORTED
 
 
 def test_service_filter_en_annuleren():
-    service = build_query_service(ALL_KEYS, transport())
+    service = fast_service(ALL_KEYS, transport())
     assert list(service.search(MediaKind.MOVIE, "x", only=[ProviderName.OMDB])) == [ProviderName.OMDB]
     token = CancelToken()
     token.cancel()
@@ -45,7 +44,7 @@ def test_service_filter_en_annuleren():
 
 
 def test_cli_zoek_film_tekst():
-    code, out = run(["query", "film", "The Matrix", "--jaar", "1999"])
+    code, out = run(["query", "film", "The Matrix", "--jaar", "1999", "--zoeken"])
     assert code == 0
     assert "[TMDB] OK" in out and "The Matrix (1999)  tmdb=603" in out
     assert "[OMDB] OK" in out and "imdb=tt0133093" in out

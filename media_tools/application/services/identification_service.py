@@ -1,0 +1,181 @@
+"""Identificatie op titel (+ jaar): van zoekresultaat naar een volledige set provider-ID's.
+
+Volgorde (spec §3.9.3/§3.9.4):
+1. zoek bij alle providers;
+2. kies één kandidaat bij de primaire provider (TMDb, anders TVDB/OMDb), alleen bij een
+   duidelijke titel- en jaarmatch; bij twijfel wordt níets gekozen en krijg je de opties;
+3. haal details op bij die provider: dat levert IMDb-ID (en voor series TVDB-ID) op;
+4. vraag de andere providers op die ID's, niet opnieuw op titel;
+5. pas als er dan nog geen IMDb-ID is: OMDb zoeken met titelvarianten (originele titel,
+   zonder accenten, zonder leestekens, zonder lidwoord), steeds met jaarcontrole.
+
+Velden worden hier nog niet samengevoegd; alleen ID's worden gecombineerd.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from media_tools.application.services.metadata_query_service import MetadataQueryService
+from media_tools.domain.models import (
+    CancelToken,
+    Candidate,
+    LookupResult,
+    LookupStatus,
+    MediaKind,
+    ProviderIds,
+    ProviderName,
+)
+from media_tools.domain.titles import title_variants, titles_match
+
+PRIMARY_ORDER = {
+    MediaKind.MOVIE: (ProviderName.TMDB, ProviderName.OMDB),
+    MediaKind.SERIES: (ProviderName.TMDB, ProviderName.TVDB, ProviderName.OMDB),
+}
+
+
+@dataclass(frozen=True)
+class Choice:
+    chosen: Candidate | None
+    options: tuple[Candidate, ...] = ()  # bij twijfel: de kandidaten waaruit gekozen moet worden
+    reason: str = ""
+
+
+def choose_candidate(candidates: tuple[Candidate, ...], title: str, year: int | None) -> Choice:
+    """Kies alleen bij een eenduidige match; anders geen keuze maar opties."""
+    matching = [c for c in candidates if titles_match(c.title, title) or titles_match(c.original_title, title)]
+    if year is not None:
+        exact = [c for c in matching if c.year == year]
+        if len(exact) == 1:
+            return Choice(exact[0], reason="titel en jaar komen overeen")
+        if len(exact) > 1:
+            return Choice(None, tuple(exact), "meerdere kandidaten met dezelfde titel en hetzelfde jaar")
+        near = [c for c in matching if c.year is not None and abs(c.year - year) == 1]
+        if len(near) == 1:
+            return Choice(near[0], reason=f"titel komt overeen, jaar wijkt 1 af ({near[0].year})")
+        if len(near) > 1:
+            return Choice(None, tuple(near), "meerdere kandidaten binnen 1 jaar")
+        same_year = [c for c in candidates if c.year == year]
+        if len(same_year) == 1 and len(candidates) == 1:
+            return Choice(same_year[0], reason="enige resultaat in dat jaar; titel wijkt af")
+        return Choice(None, tuple(matching or candidates)[:10], "geen kandidaat met deze titel in dat jaar")
+    if len(matching) == 1:
+        return Choice(matching[0], reason="titel komt overeen")
+    if len(matching) > 1:
+        return Choice(None, tuple(matching)[:10], "meerdere kandidaten met deze titel; geef een jaar op")
+    return Choice(None, tuple(candidates)[:10], "geen kandidaat met deze titel")
+
+
+def merge_ids(base: ProviderIds, extra: ProviderIds) -> ProviderIds:
+    """Vul ontbrekende ID's aan; bestaande ID's worden nooit overschreven."""
+    return ProviderIds(
+        imdb=base.imdb or extra.imdb,
+        tmdb=base.tmdb if base.tmdb is not None else extra.tmdb,
+        tvdb=base.tvdb if base.tvdb is not None else extra.tvdb,
+    )
+
+
+@dataclass(frozen=True)
+class Identification:
+    kind: MediaKind
+    title: str
+    year: int | None
+    status: LookupStatus
+    ids: ProviderIds
+    chosen: Candidate | None
+    options: tuple[Candidate, ...]
+    searches: dict[ProviderName, LookupResult]
+    details: dict[ProviderName, LookupResult]
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+
+class IdentificationService:
+    def __init__(self, queries: MetadataQueryService):
+        self._q = queries
+
+    def _details(self, kind: MediaKind, ids: ProviderIds, only, cancel):
+        return self._q.movie(ids, only, cancel) if kind is MediaKind.MOVIE else self._q.series(ids, only, cancel)
+
+    def resolve(
+        self, kind: MediaKind, ids: ProviderIds, cancel: CancelToken | None = None, first: ProviderName | None = None
+    ) -> tuple[ProviderIds, dict[ProviderName, LookupResult]]:
+        """Haal details op bij alle providers en vul ID's aan.
+
+        Een provider die eerst niets kon (bijv. OMDb zonder IMDb-ID) wordt opnieuw gevraagd zodra
+        een andere provider het ontbrekende ID heeft geleverd. Netwerkfouten worden niet herhaald.
+        """
+        retry_on = {LookupStatus.UNSUPPORTED, LookupStatus.INVALID_INPUT, LookupStatus.NOT_FOUND}
+        order = ([first] if first else []) + [p for p in self._q.providers if p is not first]
+        details: dict[ProviderName, LookupResult] = {}
+        pending = [p for p in order if p in self._q.providers]
+        for _ in range(3):
+            asked_with = ids
+            for provider in list(pending):
+                result = self._details(kind, ids, [provider], cancel)[provider]
+                details[provider] = result
+                if result.ok:
+                    ids = merge_ids(ids, result.value.ids)
+                if result.ok or result.status not in retry_on:
+                    pending.remove(provider)
+            if not pending or ids == asked_with:
+                break
+        return ids, details
+
+    def identify(self, kind: MediaKind, title: str, year: int | None = None, cancel: CancelToken | None = None) -> Identification:
+        notes: list[str] = []
+        searches = self._q.search(kind, title, year, cancel=cancel)
+
+        chosen: Candidate | None = None
+        options: tuple[Candidate, ...] = ()
+        for provider in PRIMARY_ORDER[kind]:
+            result = searches.get(provider)
+            if result is None or not result.ok:
+                continue
+            choice = choose_candidate(result.value, title, year)
+            if choice.chosen:
+                chosen = choice.chosen
+                notes.append(f"Gekozen bij {provider.value}: {choice.reason}")
+                break
+            if not options:
+                options = choice.options
+                notes.append(f"{provider.value}: {choice.reason}")
+
+        details: dict[ProviderName, LookupResult] = {}
+        ids = ProviderIds()
+        if chosen is not None:
+            ids, details = self.resolve(kind, chosen.ids, cancel, first=chosen.provider)
+
+        if ids.imdb is None and ProviderName.OMDB in self._q.providers and (chosen is not None or not options):
+            extra_titles = (chosen.title, chosen.original_title) if chosen else ()
+            fallback = self._omdb_by_variants(kind, title, year, extra_titles, cancel, notes)
+            if fallback is not None:
+                ids = merge_ids(ids, fallback.ids)
+                if chosen is None:
+                    chosen = fallback
+                details.update(self._details(kind, ids, [ProviderName.OMDB], cancel))
+
+        if chosen is None:
+            status = LookupStatus.NOT_FOUND
+            if options:
+                notes.append("Geen automatische keuze: kies een kandidaat en vraag op ID op (--tmdb/--imdb/--tvdb).")
+        else:
+            status = LookupStatus.FOUND
+            if ids.imdb is None:
+                notes.append("Geen IMDb-ID gevonden.")
+        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes))
+
+    def _omdb_by_variants(self, kind, title, year, extra_titles, cancel, notes) -> Candidate | None:
+        for variant in title_variants(title, *extra_titles):
+            if variant == title.strip():
+                continue  # de gewone titel is al in de eerste zoekronde geprobeerd
+            result = self._q.search(kind, variant, year, [ProviderName.OMDB], cancel)[ProviderName.OMDB]
+            if not result.ok:
+                continue
+            choice = choose_candidate(result.value, variant, year)
+            if choice.chosen is None:
+                # de variant kan de originele titel zijn: vergelijk ook met de gevraagde titel
+                choice = choose_candidate(result.value, title, year)
+            if choice.chosen:
+                notes.append(f"OMDb gevonden via titelvariant '{variant}'")
+                return choice.chosen
+        return None

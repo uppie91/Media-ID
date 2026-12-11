@@ -32,13 +32,20 @@ media-id config pad           # waar staat het sleutelbestand?
 media-id config toon          # welke sleutels zijn ingevuld (zonder waarden)
 media-id status               # werkt de sleutel per provider?
 
-media-id query film "The Matrix" --jaar 1999
+media-id query film "The Matrix" --jaar 1999       # identificeert en haalt alle ID's op
+media-id query film "The Matrix" --zoeken          # alleen de ruwe zoekresultaten per provider
 media-id query film --imdb tt0133093
 media-id query serie "Breaking Bad"
 media-id query serie --imdb tt0903747
 media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
 ```
+
+Bij `query film` en `query serie` op titel kiest Media-ID eerst één kandidaat, maar alleen bij een duidelijke titel- en
+jaarmatch (anders krijg je de kandidaten te zien). Daarna haalt hij de details op bij die provider, en vraagt hij de
+andere providers op de gevonden ID's in plaats van opnieuw op titel. Zo komt bijvoorbeeld het IMDb-ID via TMDb binnen, ook
+als OMDb de titel zelf niet vindt. Pas als er dan nog geen IMDb-ID is, zoekt OMDb met titelvarianten (originele titel,
+zonder accenten, zonder leestekens, zonder lidwoord).
 
 Elke provider geeft een eigen, expliciete uitkomst: `OK`, `niet gevonden`, `geen sleutel`, `sleutel geweigerd`,
 `limiet bereikt`, `onbereikbaar`, `ongeldige invoer`, `onverwacht antwoord` of `n.v.t.` (provider kan deze vraag niet
