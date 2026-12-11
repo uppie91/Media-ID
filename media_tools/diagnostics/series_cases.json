@@ -1,0 +1,28 @@
+{
+  "_toelichting": "Lastige series voor 'media-id controle series'. 'verwacht' bevat ID's die bij de eerste opzet uit het hoofd zijn ingevuld; een FOUT kan dus ook betekenen dat de verwachting zelf niet klopt. Controleer en corrigeer dan dit bestand.",
+  "cases": [
+    {"titel": "Breaking Bad", "jaar": 2008, "reden": "referentie, zou altijd moeten werken", "verwacht": {"imdb": "tt0903747", "tvdb": 81189}},
+    {"titel": "Doctor Who", "jaar": 2005, "reden": "remake; TVDB noemt hem 'Doctor Who (2005)'", "verwacht": {"imdb": "tt0436992", "tvdb": 78804}},
+    {"titel": "Doctor Who", "jaar": 1963, "reden": "origineel van dezelfde titel", "verwacht": {"imdb": "tt0056751", "tvdb": 76107}},
+    {"titel": "Doctor Who", "reden": "zonder jaar: moet kandidaten tonen, niet zelf kiezen", "verwacht": {"geen_keuze": true}},
+    {"titel": "Battlestar Galactica", "jaar": 2004, "reden": "remake + losse miniserie uit 2003", "verwacht": {"imdb": "tt0407362", "tvdb": 73545}},
+    {"titel": "Battlestar Galactica", "jaar": 1978, "reden": "origineel", "verwacht": {"imdb": "tt0076984"}},
+    {"titel": "The Office", "jaar": 2005, "reden": "US-versie; UK-versie heeft dezelfde titel", "verwacht": {"imdb": "tt0386676", "tvdb": 73244}},
+    {"titel": "The Office", "jaar": 2001, "reden": "UK-versie", "verwacht": {"imdb": "tt0290978"}},
+    {"titel": "Shameless", "jaar": 2011, "reden": "US-versie; TVDB noemt hem 'Shameless (US)'", "verwacht": {"imdb": "tt1586680"}},
+    {"titel": "Shameless", "jaar": 2004, "reden": "UK-versie", "verwacht": {"imdb": "tt0377260"}},
+    {"titel": "Firefly", "jaar": 2002, "reden": "dvd-volgorde wijkt af van uitzendvolgorde", "verwacht": {"imdb": "tt0303461", "tvdb": 78874}},
+    {"titel": "Futurama", "jaar": 1999, "reden": "seizoensindeling verschilt per bron", "verwacht": {"imdb": "tt0149460", "tvdb": 73871}},
+    {"titel": "Sherlock", "jaar": 2010, "reden": "specials (seizoen 0)", "verwacht": {"imdb": "tt1475582", "tvdb": 176941}},
+    {"titel": "One Piece", "jaar": 1999, "reden": "anime, absolute volgorde, >1000 afleveringen; ook een live-action serie uit 2023", "verwacht": {"imdb": "tt0388629", "tvdb": 81797}},
+    {"titel": "Twin Peaks", "jaar": 1990, "reden": "vervolg uit 2017 onder dezelfde titel", "verwacht": {"imdb": "tt0098936"}},
+    {"titel": "Will & Grace", "jaar": 1998, "reden": "ampersand in titel; revival in dezelfde serie", "verwacht": {"imdb": "tt0157246"}},
+    {"titel": "Marvel's Agents of S.H.I.E.L.D.", "jaar": 2013, "reden": "leestekens en apostrof", "verwacht": {"imdb": "tt2364582"}},
+    {"titel": "Grey's Anatomy", "jaar": 2005, "reden": "apostrof, veel seizoenen", "verwacht": {"imdb": "tt0413573"}},
+    {"titel": "Cosmos", "jaar": 1980, "reden": "zelfde titel, latere serie heet anders", "verwacht": {"imdb": "tt0081846"}},
+    {"titel": "Chernobyl", "jaar": 2019, "reden": "miniserie; er bestaan ook films met deze titel", "verwacht": {"imdb": "tt7366338"}},
+    {"titel": "Baantjer", "jaar": 1995, "reden": "Nederlandse serie, mogelijk niet bij elke bron"},
+    {"titel": "Flodder", "jaar": 1993, "reden": "Nederlandse serie; er bestaan ook films met deze titel"},
+    {"titel": "Pokémon", "jaar": 1997, "reden": "accent in titel, anime"}
+  ]
+}

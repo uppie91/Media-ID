@@ -25,6 +25,7 @@ from dataclasses import asdict, is_dataclass
 from enum import Enum
 from typing import Any, TextIO
 
+from media_tools.application.services.comparison import compare_episodes, compare_seasons
 from media_tools.application.services.identification_service import IdentificationService
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.domain.models import (
@@ -74,6 +75,11 @@ def _parser() -> argparse.ArgumentParser:
     cfg = sub.add_parser("config", help="sleutelbestand beheren")
     cfg.add_argument("actie", choices=["pad", "init", "toon"], help="pad: toon locatie; init: maak leeg bestand; toon: welke sleutels zijn ingevuld")
 
+    ctl = sub.add_parser("controle", help="live controle van een vaste lijst lastige titels")
+    ctl.add_argument("soort", choices=["series"])
+    ctl.add_argument("--bestand", help="eigen JSON-bestand met cases (zelfde opbouw als de ingebouwde lijst)")
+    ctl.add_argument("--uitgebreid", action="store_true", help="toon ook notities bij goede resultaten")
+
     q = sub.add_parser("query", help="vraag metadata op")
     q.add_argument("wat", choices=["film", "serie", "seizoenen", "afleveringen"])
     q.add_argument("titel", nargs="?", help="titel om op te zoeken (film/serie)")
@@ -85,6 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
     q.add_argument("--json", action="store_true", help="uitvoer als JSON")
+    q.add_argument("--vergelijk", action="store_true", help="afleveringen: zet de providers naast elkaar en markeer verschillen")
     q.add_argument("--zoeken", action="store_true", help="film/serie: alleen de ruwe zoekresultaten per provider, zonder identificatie")
     q.add_argument("--max", type=int, default=10, help="maximaal aantal zoekresultaten per provider")
     return p
@@ -162,6 +169,27 @@ def _ids_from_args(args: argparse.Namespace) -> ProviderIds | None:
     return None if ids.is_empty() else ids
 
 
+def _print_comparison(results: Mapping[ProviderName, LookupResult], out: TextIO) -> None:
+    for name, result in results.items():
+        if not result.ok:
+            label = STATUS_LABEL.get(result.status.value, result.status.value)
+            print(f"[{name.value.upper()}] {label}: {result.message}", file=out)
+    rows = compare_episodes(results)
+    providers = [p for p, r in results.items() if r.ok]
+    print(file=out)
+    for row in rows:
+        mark = "!" if row.issues else " "
+        print(f"{mark} E{row.number:02d}", file=out)
+        for p in providers:
+            e = row.by_provider.get(p)
+            text = f"{e.title or '-'}  ({e.aired or '?'})" if e else "--- ontbreekt ---"
+            print(f"      {p.value:5} {text}", file=out)
+        if row.issues:
+            print(f"      => {'; '.join(row.issues)}", file=out)
+    problems = sum(1 for r in rows if r.issues)
+    print(f"\n{len(rows)} afleveringen vergeleken, {problems} met verschillen.", file=out)
+
+
 def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None, service: MetadataQueryService, out: TextIO) -> int:
     ident = IdentificationService(service)
     if ids is not None:
@@ -187,6 +215,8 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
         print(f"Niet eenduidig geïdentificeerd: {args.titel}" + (f" ({args.jaar})" if args.jaar else ""), file=out)
     for note in result.notes:
         print(f"  - {note}", file=out)
+    for warning in result.warnings:
+        print(f"  ! LET OP: {warning}", file=out)
     if result.options:
         print("\nKandidaten:", file=out)
         for option in result.options:
@@ -222,13 +252,24 @@ def run_query(args: argparse.Namespace, service: MetadataQueryService, out: Text
         if ids is None:
             print("Geef een serie-ID op (--imdb, --tmdb of --tvdb).", file=sys.stderr)
             return 2
+        if args.wat == "afleveringen" and args.seizoen is None:
+            print("Geef --seizoen op.", file=sys.stderr)
+            return 2
+        if not only:
+            # vul eerst de ontbrekende ID's aan, zodat elke provider de serie kan vinden
+            ids, _ = IdentificationService(service).resolve(MediaKind.SERIES, ids)
+            if not args.json:
+                print(f"ID's: {_ids_text(ids)}\n", file=out)
         if args.wat == "seizoenen":
             results = service.seasons(ids, order, only)
+            if not args.json:
+                for note in compare_seasons(results):
+                    print(f"  ! {note}", file=out)
         else:
-            if args.seizoen is None:
-                print("Geef --seizoen op.", file=sys.stderr)
-                return 2
             results = service.episodes(ids, args.seizoen, order, only)
+            if args.vergelijk and not args.json:
+                _print_comparison(results, out)
+                return 0 if any(r.ok for r in results.values()) else 1
     if args.json:
         json.dump(_plain({n: r for n, r in results.items()}), out, indent=2, ensure_ascii=False)
         out.write("\n")
@@ -276,6 +317,13 @@ def main(argv: list[str] | None = None, *, service: MetadataQueryService | None 
         from media_tools.app import build_query_service
 
         service = build_query_service(credentials)
+
+    if args.cmd == "controle":
+        from pathlib import Path
+
+        from media_tools.diagnostics.series_check import run_series_check
+
+        return run_series_check(service, out, Path(args.bestand) if args.bestand else None, args.uitgebreid)
 
     if args.cmd == "status":
         results = service.status()
