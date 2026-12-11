@@ -12,16 +12,15 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
 from importlib import resources
 from pathlib import Path
 from typing import Any, TextIO
 
 from media_tools.application.services.identification_service import IdentificationService
+from media_tools.application.services.specials import MIN_RUNTIME, assign as _assign, classify, load_overrides
 from media_tools.domain.models import EpisodeRecord, MediaKind, ProviderIds, ProviderName, SeasonOrder
 from media_tools.domain.titles import titles_match
 
-MIN_RUNTIME = 40  # minuten; minisodes en prequels zijn veel korter
 
 
 def load_cases(path: Path | None = None) -> list[dict[str, Any]]:
@@ -63,51 +62,6 @@ RULES: dict[str, Callable[[SpecialSignals], bool]] = {
     "G  A en B en C": lambda s: s.has_position and s.long_enough and s.tvmaze_significant,
     "H  TMDb heeft hem ook (zelfde datum)": lambda s: s.in_tmdb,
 }
-
-
-def _days(a: str | None, b: str | None) -> int | None:
-    if not a or not b:
-        return None
-    try:
-        return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
-    except ValueError:
-        return None
-
-
-RUNTIME_TOLERANCE = 15  # minuten
-
-
-def _assign(tvdb: tuple[EpisodeRecord, ...], others: tuple[EpisodeRecord, ...]) -> dict[int, EpisodeRecord]:
-    """Koppel specials van een andere bron aan TVDB-afleveringen (sleutel: TVDB-nummer).
-
-    Eerst op datum (±1 dag) én titel. Zonder titelmatch: als er binnen ±1 dag maar één
-    TVDB-special is, die; anders de TVDB-special met de dichtstbijzijnde lengte (max. 15 min
-    verschil; een lengte van 0 of leeg betekent 'onbekend' en telt niet mee),
-    zodat bijv. 'The End of Time, Part One' (60 min) niet aan een minisode van 3 min hangt.
-    """
-    result: dict[int, tuple[EpisodeRecord, bool]] = {}
-    for o in others:
-        near = [e for e in tvdb if (d := _days(e.aired, o.aired)) is not None and d <= 1]
-        if not near:
-            continue
-        titled = [e for e in near if e.title and o.title and titles_match(e.title, o.title)]
-        if titled:
-            best, by_title = titled[0], True
-        elif len(near) == 1:
-            best, by_title = near[0], False
-        else:
-            # bewust truthy: lengte 0 is bij deze bronnen "onbekend", geen echte lengte
-            timed = [e for e in near if e.runtime_minutes and o.runtime_minutes]
-            if not timed:
-                continue
-            best = min(timed, key=lambda e: abs(e.runtime_minutes - o.runtime_minutes))
-            if abs(best.runtime_minutes - o.runtime_minutes) > RUNTIME_TOLERANCE:
-                continue
-            by_title = False
-        current = result.get(best.number)
-        if current is None or (by_title and not current[1]):
-            result[best.number] = (o, by_title)
-    return {n: o for n, (o, _) in result.items()}
 
 
 def collect(tvdb: tuple[EpisodeRecord, ...], tvmaze: tuple[EpisodeRecord, ...], tmdb: tuple[EpisodeRecord, ...],
@@ -194,7 +148,14 @@ def run_specials_check(service, out: TextIO, path: Path | None = None, verbose: 
         for name, result in (("TMDb", tmdb), ("TVMaze", maze)):
             if result is None or not result.ok:
                 print(f"  ! {name}: geen specials ({result.status.value if result else 'niet beschikbaar'}); dat signaal telt als 'nee'", file=out)
-        expected_ids = {s["tvdb"] for s in case["specials"]}
+        for s in case["specials"]:
+            if s.get("tvdb") is None:  # ID nog onbekend: zoek op titel (en jaar) in TVDB seizoen 0
+                hit = next((e for e in tvdb.value if e.title and titles_match(s.get("titel", ""), e.title)
+                            and (s.get("jaar") is None or (e.aired or "")[:4] == str(s["jaar"]))), None)
+                if hit is not None:
+                    s["tvdb"] = hit.provider_episode_id
+                    print(f"  - '{s.get('titel')}' heeft in de lijst nog geen ID; TVDB: S00E{hit.number:02d} met ID {hit.provider_episode_id}", file=out)
+        expected_ids = {s["tvdb"] for s in case["specials"] if s.get("tvdb") is not None}
         rows = collect(tvdb.value, maze.value if maze is not None and maze.ok else (), tmdb.value if tmdb is not None and tmdb.ok else (), expected_ids)
         print(f"  TVDB seizoen 0: {len(rows)} afleveringen, waarvan {sum(r.expected for r in rows)} echte specials volgens de lijst"
               f" ({len(expected_ids)} verwacht)\n", file=out)
@@ -223,6 +184,21 @@ def run_specials_check(service, out: TextIO, path: Path | None = None, verbose: 
         for s in scores:
             mark = "  <== klopt precies" if s.perfect else ""
             print(f"  {s.name:48} {f'{s.kept}/{s.expected}':>24} {s.false_extra:>25}{mark}", file=out)
+        # de regel zoals de app hem gebruikt: F plus de handmatige uitzonderingen
+        verdicts = classify(tvdb.value, maze.value if maze is not None and maze.ok else (), (),
+                            load_overrides().get(str(ids.tvdb), {}))
+        app_missed = [v for v in verdicts if v.episode.provider_episode_id in expected_ids and not v.is_special]
+        app_wrong = [v for v in verdicts if v.episode.provider_episode_id not in expected_ids and v.is_special]
+        app_mark = "  <== klopt precies" if not app_missed and not app_wrong else ""
+        print(f"  {'APP  regel F + handmatige uitzonderingen':48} {f'{len(expected_ids) - len(app_missed)}/{len(expected_ids)}':>24} "
+              f"{len(app_wrong):>25}{app_mark}", file=out)
+        for v in app_missed:
+            print(f"    APP mist:  S00E{v.episode.number:02d} {v.episode.title} ({v.reason})", file=out)
+        for v in app_wrong:
+            print(f"    APP extra: S00E{v.episode.number:02d} {v.episode.title} ({v.reason})", file=out)
+        for v in verdicts:
+            if v.reason.startswith("handmatig"):
+                print(f"    S00E{v.episode.number:02d} {v.episode.title}: {v.reason}", file=out)
         best = min(scores, key=lambda s: (len(s.missed) + s.false_extra, len(s.missed)))
         print(f"\n  Beste regel: {best.name}", file=out)
         for r in best.missed:

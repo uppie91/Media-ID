@@ -101,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--tvmaze", type=int)
     q.add_argument("--seizoen", type=int, help="serie: toon de ID's van dit seizoen (0 = specials); afleveringen: welk seizoen")
     q.add_argument("--seizoenen", action="store_true", help="serie: toon alle seizoenen met hun ID's per provider")
+    q.add_argument("--extras", action="store_true", help="afleveringen van seizoen 0: toon ook de extra's (making-ofs, minisodes, ...) met de reden")
     q.add_argument("--afleveringen", action="store_true", help="serie: kies een seizoen en toon de afleveringen met hun ID's (met --seizoen N zonder te vragen)")
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
@@ -407,11 +408,26 @@ def _episode_query(args, series_ids, label, service, seasons: SeasonService, out
         json.dump(_plain({"serie": label, "afleveringen": result}), out, indent=2, ensure_ascii=False)
         out.write("\n")
     else:
-        _print_episodes(label, result, out)
+        _print_episodes(label, result, out, args.extras)
     return 0 if result.status is LookupStatus.FOUND else 1
 
 
-def _print_episodes(label: str, result: SeasonEpisodes, out: TextIO) -> None:
+def _episode_table(lines, out: TextIO, with_note: bool = False) -> None:
+    print(f"  {'nr':>3}  {'titel':40} {'uitgezonden':11} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'imdb':11} "
+          + ("reden" if with_note else "bron"), file=out)
+    for ln in lines:
+        title = ln.title or "-"
+        title = title if len(title) <= 40 else title[:37] + "..."
+        mark = "!" if ln.issues else " "
+        last = (ln.note or "") if with_note else (ln.title_source.value if ln.title_source else "-")
+        print(
+            f"{mark} {ln.number:>3}  {title:40} {ln.aired or '-':11} {ln.ids.get('tvdb', '-'):>9} {ln.ids.get('tmdb', '-'):>9} "
+            f"{ln.ids.get('tvmaze', '-'):>9}  {ln.ids.get('imdb', '-'):11} {last}",
+            file=out,
+        )
+
+
+def _print_episodes(label: str, result: SeasonEpisodes, out: TextIO, show_extras: bool = False) -> None:
     season = result.season
     season_ids = "  ".join(f"{p.value}={i}" for p, i in sorted(season.ids.items(), key=lambda kv: SEASON_PROVIDER_ORDER.index(kv[0])))
     print(f"Serie:    {label}", file=out)
@@ -427,20 +443,16 @@ def _print_episodes(label: str, result: SeasonEpisodes, out: TextIO) -> None:
     if not result.lines:
         print("Geen afleveringen gevonden.", file=out)
     else:
-        print(f"  {'nr':>3}  {'titel':40} {'uitgezonden':11} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'imdb':11} bron", file=out)
-        for ln in result.lines:
-            title = ln.title or "-"
-            title = title if len(title) <= 40 else title[:37] + "..."
-            mark = "!" if ln.issues else " "
-            print(
-                f"{mark} {ln.number:>3}  {title:40} {ln.aired or '-':11} {ln.ids.get('tvdb', '-'):>9} {ln.ids.get('tmdb', '-'):>9} "
-                f"{ln.ids.get('tvmaze', '-'):>9}  {ln.ids.get('imdb', '-'):11} {ln.title_source.value if ln.title_source else '-'}",
-                file=out,
-            )
-        print(f"\n{len(result.lines)} {'aflevering' if len(result.lines) == 1 else 'afleveringen'}", file=out)
+        _episode_table(result.lines, out)
+        noun = ("special" if len(result.lines) == 1 else "specials") if season.number == 0 else ("aflevering" if len(result.lines) == 1 else "afleveringen")
+        print(f"\n{len(result.lines)} {noun}", file=out)
         for ln in result.lines:
             if ln.issues:
                 print(f"  ! E{ln.number:02d}: {'; '.join(ln.issues)}", file=out)
+    if show_extras and result.extras:
+        print(f"\nExtra's in seizoen 0 ({len(result.extras)}), geen echte specials:", file=out)
+        _episode_table(result.extras, out, with_note=True)
+        print(file=out)
     for note in (*season.notes, *result.notes):
         print(f"  - {note}", file=out)
     # het aantal uit de seizoensgegevens is hier vervangen door de echte telling hieronder

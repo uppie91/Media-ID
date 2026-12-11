@@ -16,6 +16,7 @@ include = ["media_tools*"]
 
 [tool.setuptools.package-data]
 "media_tools.diagnostics" = ["*.json"]
+"media_tools.data" = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
