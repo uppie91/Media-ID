@@ -1,0 +1,242 @@
+"""Commandline-tool om de providers rechtstreeks te bevragen.
+
+Voorbeelden::
+
+    media-id status
+    media-id config pad
+    media-id config init
+    media-id query film "The Matrix" --jaar 1999
+    media-id query film --imdb tt0133093
+    media-id query serie "Breaking Bad"
+    media-id query serie --imdb tt0903747
+    media-id query seizoenen --tvdb 81189 --volgorde dvd
+    media-id query afleveringen --imdb tt0903747 --seizoen 1
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from collections.abc import Mapping
+from dataclasses import asdict, is_dataclass
+from enum import Enum
+from typing import Any, TextIO
+
+from media_tools.application.services.metadata_query_service import MetadataQueryService
+from media_tools.domain.models import (
+    Candidate,
+    EpisodeRecord,
+    LookupResult,
+    MovieRecord,
+    SeasonRecord,
+    SeriesRecord,
+    MediaKind,
+    ProviderIds,
+    ProviderName,
+    SeasonOrder,
+    normalize_imdb_id,
+)
+from media_tools.infrastructure.config.credentials import (
+    CredentialsError,
+    default_secrets_path,
+    load_credentials,
+    write_template,
+)
+
+STATUS_LABEL = {
+    "found": "OK",
+    "not_found": "niet gevonden",
+    "not_configured": "geen sleutel",
+    "auth_failed": "sleutel geweigerd",
+    "rate_limited": "limiet bereikt",
+    "unavailable": "onbereikbaar",
+    "invalid_input": "ongeldige invoer",
+    "invalid_response": "onverwacht antwoord",
+    "unsupported": "n.v.t.",
+    "cancelled": "geannuleerd",
+}
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="media-id", description="Media-ID: metadata opvragen bij TMDb, OMDb en TVDB.")
+    p.add_argument("--version", action="store_true", help="toon versie")
+    p.add_argument("-v", "--verbose", action="store_true", help="toon HTTP-logregels (zonder sleutels)")
+    sub = p.add_subparsers(dest="cmd")
+
+    st = sub.add_parser("status", help="controleer per provider of de sleutel werkt")
+    st.add_argument("--json", action="store_true")
+
+    cfg = sub.add_parser("config", help="sleutelbestand beheren")
+    cfg.add_argument("actie", choices=["pad", "init", "toon"], help="pad: toon locatie; init: maak leeg bestand; toon: welke sleutels zijn ingevuld")
+
+    q = sub.add_parser("query", help="vraag metadata op")
+    q.add_argument("wat", choices=["film", "serie", "seizoenen", "afleveringen"])
+    q.add_argument("titel", nargs="?", help="titel om op te zoeken (film/serie)")
+    q.add_argument("--jaar", type=int)
+    q.add_argument("--imdb")
+    q.add_argument("--tmdb", type=int)
+    q.add_argument("--tvdb", type=int)
+    q.add_argument("--seizoen", type=int)
+    q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
+    q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
+    q.add_argument("--json", action="store_true", help="uitvoer als JSON")
+    q.add_argument("--max", type=int, default=10, help="maximaal aantal zoekresultaten per provider")
+    return p
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, Enum):
+        return value.value
+    if is_dataclass(value):
+        return {k: _plain(v) for k, v in asdict(value).items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {(k.value if isinstance(k, Enum) else k): _plain(v) for k, v in value.items()}
+    return value
+
+
+def _ids_text(ids: ProviderIds) -> str:
+    parts = [f"imdb={ids.imdb}" if ids.imdb else "", f"tmdb={ids.tmdb}" if ids.tmdb else "", f"tvdb={ids.tvdb}" if ids.tvdb else ""]
+    return " ".join(p for p in parts if p)
+
+
+def _line(item: Any) -> str:
+    if isinstance(item, Candidate):
+        return f"{item.title} ({item.year or '?'})  {_ids_text(item.ids)}"
+    if isinstance(item, (MovieRecord, SeriesRecord)):
+        extra = []
+        if item.rating is not None:
+            extra.append(f"rating {item.rating}" + (f" ({item.votes} stemmen)" if item.votes else ""))
+        if isinstance(item, MovieRecord) and item.runtime_minutes:
+            extra.append(f"{item.runtime_minutes} min")
+        if isinstance(item, SeriesRecord) and item.season_count:
+            extra.append(f"{item.season_count} seizoenen")
+        if item.genres:
+            extra.append(", ".join(item.genres))
+        return f"{item.title} ({item.year or '?'})  {_ids_text(item.ids)}" + (f"\n      {' | '.join(extra)}" if extra else "")
+    if isinstance(item, SeasonRecord):
+        return f"Seizoen {item.number:>2}  [{item.order.value}]" + (f"  id={item.provider_season_id}" if item.provider_season_id else "") + (f"  {item.name}" if item.name else "")
+    if isinstance(item, EpisodeRecord):
+        return f"S{item.season:02d}E{item.number:02d}  {item.title or '-'}" + (f"  ({item.aired})" if item.aired else "")
+    return str(item)
+
+
+def _print_results(results: Mapping[ProviderName, LookupResult], out: TextIO, limit: int) -> None:
+    for name, result in results.items():
+        label = STATUS_LABEL.get(result.status.value, result.status.value)
+        header = f"[{name.value.upper()}] {label}"
+        if result.attempts > 1:
+            header += f" (na {result.attempts} pogingen)"
+        if result.message and not result.ok:
+            header += f": {result.message}"
+        print(header, file=out)
+        if result.ok:
+            if result.message:
+                print(f"    {result.message}", file=out)
+            value = result.value
+            if isinstance(value, tuple):
+                shown = value[:limit] if limit and value and isinstance(value[0], Candidate) else value
+                for item in shown:
+                    print(f"    {_line(item)}", file=out)
+                if len(shown) < len(value):
+                    print(f"    ... en nog {len(value) - len(shown)}", file=out)
+            elif isinstance(value, str):
+                if value != result.message:
+                    print(f"    {value}", file=out)
+            elif value is not None:
+                print(f"    {_line(value)}", file=out)
+        print(file=out)
+
+
+def _ids_from_args(args: argparse.Namespace) -> ProviderIds | None:
+    if args.imdb is not None and normalize_imdb_id(args.imdb) is None:
+        raise SystemExit(f"Ongeldig IMDb-ID: {args.imdb} (verwacht zoiets als tt0133093)")
+    ids = ProviderIds(imdb=normalize_imdb_id(args.imdb), tmdb=args.tmdb, tvdb=args.tvdb)
+    return None if ids.is_empty() else ids
+
+
+def run_query(args: argparse.Namespace, service: MetadataQueryService, out: TextIO) -> int:
+    only = [ProviderName(p) for p in args.provider] if args.provider else None
+    ids = _ids_from_args(args)
+    order = SeasonOrder(args.volgorde)
+    if args.wat in ("film", "serie"):
+        kind = MediaKind.MOVIE if args.wat == "film" else MediaKind.SERIES
+        if ids is not None:
+            results = service.movie(ids, only) if kind is MediaKind.MOVIE else service.series(ids, only)
+        elif args.titel:
+            results = service.search(kind, args.titel, args.jaar, only)
+        else:
+            print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
+            return 2
+    else:
+        if ids is None:
+            print("Geef een serie-ID op (--imdb, --tmdb of --tvdb).", file=sys.stderr)
+            return 2
+        if args.wat == "seizoenen":
+            results = service.seasons(ids, order, only)
+        else:
+            if args.seizoen is None:
+                print("Geef --seizoen op.", file=sys.stderr)
+                return 2
+            results = service.episodes(ids, args.seizoen, order, only)
+    if args.json:
+        json.dump(_plain({n: r for n, r in results.items()}), out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    else:
+        _print_results(results, out, args.max)
+    return 0 if any(r.ok for r in results.values()) else 1
+
+
+def main(argv: list[str] | None = None, *, service: MetadataQueryService | None = None, out: TextIO | None = None) -> int:
+    from media_tools import __version__
+
+    out = out or sys.stdout
+    args = _parser().parse_args(argv)
+    if args.version:
+        print(f"Media-ID {__version__}", file=out)
+        return 0
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    if args.cmd is None:
+        _parser().print_help(out)
+        return 0
+
+    path = default_secrets_path()
+    if args.cmd == "config":
+        if args.actie == "pad":
+            print(path, file=out)
+        elif args.actie == "init":
+            created = write_template(path)
+            print(f"{'Aangemaakt' if created else 'Bestaat al (niet overschreven)'}: {path}", file=out)
+        else:
+            try:
+                summary = load_credentials(path).summary()
+            except CredentialsError as exc:
+                print(f"Fout: {exc}", file=sys.stderr)
+                return 2
+            for key, filled in summary.items():
+                print(f"{key:14} {'ingevuld' if filled else '-'}", file=out)
+        return 0
+
+    if service is None:
+        try:
+            credentials = load_credentials(path)
+        except CredentialsError as exc:
+            print(f"Fout: {exc}", file=sys.stderr)
+            return 2
+        from media_tools.app import build_query_service
+
+        service = build_query_service(credentials)
+
+    if args.cmd == "status":
+        results = service.status()
+        if args.json:
+            json.dump(_plain(results), out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        else:
+            print(f"Sleutelbestand: {path}\n", file=out)
+            _print_results(results, out, 0)
+        return 0 if all(r.ok for r in results.values()) else 1
+    return run_query(args, service, out)
