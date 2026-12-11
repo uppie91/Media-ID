@@ -64,3 +64,10 @@ def make_http(transport: FakeTransport, name: str = "test", attempts: int = 3) -
 
 def network_down(request: HttpRequest) -> HttpResponse:
     raise TransportError("ConnectionError")
+
+
+def fast_service(credentials, transport: FakeTransport):
+    """Querieservice zonder echte wachttijden (rate limit/backoff) voor tests."""
+    from media_tools.app import build_query_service
+
+    return build_query_service(credentials, transport, http_factory=lambda name, t: make_http(t, name))

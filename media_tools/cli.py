@@ -5,7 +5,8 @@ Voorbeelden::
     media-id status
     media-id config pad
     media-id config init
-    media-id query film "The Matrix" --jaar 1999
+    media-id query film "The Matrix" --jaar 1999            (identificeert: kiest kandidaat en haalt alle ID's op)
+    media-id query film "The Matrix" --zoeken               (alleen ruwe zoekresultaten)
     media-id query film --imdb tt0133093
     media-id query serie "Breaking Bad"
     media-id query serie --imdb tt0903747
@@ -24,11 +25,13 @@ from dataclasses import asdict, is_dataclass
 from enum import Enum
 from typing import Any, TextIO
 
+from media_tools.application.services.identification_service import IdentificationService
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.domain.models import (
     Candidate,
     EpisodeRecord,
     LookupResult,
+    LookupStatus,
     MovieRecord,
     SeasonRecord,
     SeriesRecord,
@@ -82,6 +85,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
     q.add_argument("--json", action="store_true", help="uitvoer als JSON")
+    q.add_argument("--zoeken", action="store_true", help="film/serie: alleen de ruwe zoekresultaten per provider, zonder identificatie")
     q.add_argument("--max", type=int, default=10, help="maximaal aantal zoekresultaten per provider")
     return p
 
@@ -158,16 +162,59 @@ def _ids_from_args(args: argparse.Namespace) -> ProviderIds | None:
     return None if ids.is_empty() else ids
 
 
+def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None, service: MetadataQueryService, out: TextIO) -> int:
+    ident = IdentificationService(service)
+    if ids is not None:
+        final_ids, details = ident.resolve(kind, ids)
+        if args.json:
+            json.dump(_plain({"ids": final_ids, "details": details}), out, indent=2, ensure_ascii=False)
+            out.write("\n")
+        else:
+            print(f"ID's: {_ids_text(final_ids) or '-'}\n", file=out)
+            _print_results(details, out, args.max)
+        return 0 if any(r.ok for r in details.values()) else 1
+
+    result = ident.identify(kind, args.titel, args.jaar)
+    if args.json:
+        json.dump(_plain(result), out, indent=2, ensure_ascii=False)
+        out.write("\n")
+        return 0 if result.status is LookupStatus.FOUND else 1
+    if result.chosen is not None:
+        c = result.chosen
+        print(f"Gevonden: {c.title} ({c.year or '?'})", file=out)
+        print(f"ID's:     {_ids_text(result.ids) or '-'}", file=out)
+    else:
+        print(f"Niet eenduidig geïdentificeerd: {args.titel}" + (f" ({args.jaar})" if args.jaar else ""), file=out)
+    for note in result.notes:
+        print(f"  - {note}", file=out)
+    if result.options:
+        print("\nKandidaten:", file=out)
+        for option in result.options:
+            print(f"    [{option.provider.value}] {_line(option)}", file=out)
+    print(file=out)
+    if result.details:
+        _print_results(result.details, out, args.max)
+    else:
+        _print_results(result.searches, out, args.max)
+    return 0 if result.status is LookupStatus.FOUND else 1
+
+
 def run_query(args: argparse.Namespace, service: MetadataQueryService, out: TextIO) -> int:
     only = [ProviderName(p) for p in args.provider] if args.provider else None
     ids = _ids_from_args(args)
     order = SeasonOrder(args.volgorde)
     if args.wat in ("film", "serie"):
         kind = MediaKind.MOVIE if args.wat == "film" else MediaKind.SERIES
-        if ids is not None:
-            results = service.movie(ids, only) if kind is MediaKind.MOVIE else service.series(ids, only)
-        elif args.titel:
-            results = service.search(kind, args.titel, args.jaar, only)
+        if args.zoeken or only:
+            if ids is not None:
+                results = service.movie(ids, only) if kind is MediaKind.MOVIE else service.series(ids, only)
+            elif args.titel:
+                results = service.search(kind, args.titel, args.jaar, only)
+            else:
+                print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
+                return 2
+        elif ids is not None or args.titel:
+            return _identify(args, kind, ids, service, out)
         else:
             print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
             return 2

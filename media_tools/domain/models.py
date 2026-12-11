@@ -80,6 +80,7 @@ class Candidate:
     year: int | None
     ids: ProviderIds
     overview: str | None = None
+    original_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class MovieRecord:
     genres: tuple[str, ...] = ()
     rating: float | None = None
     votes: int | None = None
+    original_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,7 @@ class SeriesRecord:
     rating: float | None = None
     votes: int | None = None
     season_count: int | None = None
+    original_title: str | None = None
 
 
 @dataclass(frozen=True)
