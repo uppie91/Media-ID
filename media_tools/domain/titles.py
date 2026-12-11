@@ -100,18 +100,27 @@ def format_title_year(title: str, year: int | None) -> str:
     return f"{title} ({year or '?'})"
 
 
+_CONTINUATION_RE = re.compile(
+    r"^(\s*[:\-\u2013\u2014]"  # 'Titel: ...', 'Titel - ...'
+    r"|\s+(part|deel|chapter|hoofdstuk|vol\.?|volume|episode)\b"  # 'Titel Part Two'
+    r"|\s+(\d+|[ivx]+)\b)",  # 'Titel 2', 'Titel II'
+    re.IGNORECASE,
+)
+
+
 def title_extends(candidate: str | None, query: str | None) -> bool:
-    """De kandidaat begint met de gezochte titel als los woord, zoals vervolgdelen en
-    'Titel: Ondertitel' ("Dune: Part Two" bij "Dune"). Alleen voor keuzelijsten, nooit
-    voor een automatische keuze."""
+    """De kandidaat is een vervolg of ondertitel van de gezochte titel: 'Dune: Part Two',
+    'Alien 3', 'Rocky II' bij 'Dune', 'Alien', 'Rocky'. Een los woord erachter ('Dune Warriors')
+    telt niet. Alleen voor keuzelijsten, nooit voor een automatische keuze."""
     if not candidate or not query:
         return False
-    c = normalize_title(split_title_qualifier(candidate)[0])
-    q = normalize_title(query)
-    if not q or c == q:
+    words = normalize_title(query).split()
+    if not words:
         return False
-    for cc in {c, strip_leading_article(c) or c}:
-        for qq in {q, strip_leading_article(q) or q}:
-            if cc.startswith(qq + " "):
-                return True
-    return False
+    text = strip_diacritics(split_title_qualifier(candidate)[0]).casefold().replace("&", "and")
+    articles = "|".join(re.escape(a.rstrip("'")) for a in LEADING_ARTICLES)
+    pattern = rf"^\W*(?:(?:{articles})['\s]+)?" + r"\W*\s*".join(re.escape(w) for w in words) + r"(?P<rest>.*)$"
+    match = re.match(pattern, text)
+    if not match or not match.group("rest").strip():
+        return False
+    return bool(_CONTINUATION_RE.match(match.group("rest")))

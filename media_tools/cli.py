@@ -28,7 +28,7 @@ from enum import Enum
 from typing import Any, TextIO
 
 from media_tools.application.services.comparison import compare_episodes, compare_seasons
-from media_tools.application.services.identification_service import IdentificationService
+from media_tools.application.services.identification_service import IdentificationService, matches_title
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.domain.models import (
     Candidate,
@@ -95,6 +95,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
     q.add_argument("--json", action="store_true", help="uitvoer als JSON")
     q.add_argument("--kies", action="store_true", help="film/serie: toon altijd de keuzelijst, ook als er één duidelijke match is")
+    q.add_argument("--alles", action="store_true", help="film/serie: toon in de keuzelijst alle vervolgdelen en ondertitels")
     q.add_argument("--keuze", type=int, help="film/serie: kies nummer N uit de keuzelijst zonder te vragen")
     q.add_argument("--vergelijk", action="store_true", help="afleveringen: zet de providers naast elkaar en markeer verschillen")
     q.add_argument("--zoeken", action="store_true", help="film/serie: alleen de ruwe zoekresultaten per provider, zonder identificatie")
@@ -195,15 +196,36 @@ def _print_comparison(results: Mapping[ProviderName, LookupResult], out: TextIO)
     print(f"\n{len(rows)} afleveringen vergeleken, {problems} met verschillen.", file=out)
 
 
+RELATED_LIMIT = 8
+
+
 def _pick_from_list(ident, kind, options, args, out: TextIO, ask) -> Candidate | None:
-    """Toon een genummerde keuzelijst en laat de gebruiker kiezen. ``None`` = niets gekozen."""
-    ordered = sorted(options, key=lambda c: (c.year is None, c.year or 0))
-    enriched = ident.candidate_ids(kind, tuple(ordered))
+    """Toon een genummerde keuzelijst en laat de gebruiker kiezen. ``None`` = niets gekozen.
+
+    Bovenaan de titels die gelijk zijn aan de zoekterm, daaronder (apart) vervolgdelen en
+    ondertitels; van die laatste alleen de populairste, tenzij ``--alles``.
+    """
+    def by_year(cands):
+        return sorted(cands, key=lambda c: (c.year is None, c.year or 0))
+
+    exact = [c for c in options if matches_title(c, args.titel)]
+    related = [c for c in options if c not in exact]  # provider-volgorde = populariteit
+    hidden = 0 if args.alles else max(0, len(related) - RELATED_LIMIT)
+    if hidden:
+        related = related[:RELATED_LIMIT]
+    groups = [by_year(exact), by_year(related)]
+    enriched_all = ident.candidate_ids(kind, tuple(groups[0] + groups[1]))
+    enriched = list(enriched_all)
+
     print(f"Meerdere kandidaten voor '{args.titel}'" + (f" ({args.jaar})" if args.jaar else "") + ":\n", file=out)
     print(f"  {'nr':>3}  {'titel':40} {'jaar':>4}  {'imdb':11} {'tmdb':>8} {'tvdb':>8}  bron", file=out)
     for nr, c in enumerate(enriched, 1):
+        if nr == len(groups[0]) + 1:
+            print("       -- vervolgdelen en ondertitels --", file=out)
         title = c.title if len(c.title) <= 40 else c.title[:37] + "..."
         print(f"  {nr:>3}  {title:40} {c.year or '?':>4}  {c.ids.imdb or '-':11} {c.ids.tmdb or '-':>8} {c.ids.tvdb or '-':>8}  {c.provider.value}", file=out)
+    if hidden:
+        print(f"       (+{hidden} minder bekende titels; toon alles met --alles)", file=out)
     print(file=out)
     if args.keuze is not None:
         choice = args.keuze
