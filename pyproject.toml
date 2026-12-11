@@ -14,6 +14,9 @@ media-id = "media_tools.main:main"
 [tool.setuptools.packages.find]
 include = ["media_tools*"]
 
+[tool.setuptools.package-data]
+"media_tools.diagnostics" = ["*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"

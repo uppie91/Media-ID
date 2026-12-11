@@ -14,7 +14,7 @@ Velden worden hier nog niet samengevoegd; alleen ID's worden gecombineerd.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.domain.models import (
@@ -26,7 +26,7 @@ from media_tools.domain.models import (
     ProviderIds,
     ProviderName,
 )
-from media_tools.domain.titles import title_variants, titles_match
+from media_tools.domain.titles import qualifier_year, title_variants, titles_match
 
 PRIMARY_ORDER = {
     MediaKind.MOVIE: (ProviderName.TMDB, ProviderName.OMDB),
@@ -41,8 +41,13 @@ class Choice:
     reason: str = ""
 
 
+def _year(c: Candidate) -> int | None:
+    return c.year if c.year is not None else qualifier_year(c.title)
+
+
 def choose_candidate(candidates: tuple[Candidate, ...], title: str, year: int | None) -> Choice:
     """Kies alleen bij een eenduidige match; anders geen keuze maar opties."""
+    candidates = tuple(c if c.year is not None or _year(c) is None else replace(c, year=_year(c)) for c in candidates)
     matching = [c for c in candidates if titles_match(c.title, title) or titles_match(c.original_title, title)]
     if year is not None:
         exact = [c for c in matching if c.year == year]
@@ -75,6 +80,20 @@ def merge_ids(base: ProviderIds, extra: ProviderIds) -> ProviderIds:
     )
 
 
+def consistency_warnings(chosen: Candidate, ids: ProviderIds, details: dict[ProviderName, LookupResult]):
+    """Signaleer dat providers mogelijk níet dezelfde titel bedoelen (remake, verkeerde ID-koppeling)."""
+    for provider, result in details.items():
+        if not result.ok:
+            continue
+        record = result.value
+        for name in ("imdb", "tmdb", "tvdb"):
+            theirs, ours = getattr(record.ids, name), getattr(ids, name)
+            if theirs is not None and ours is not None and theirs != ours:
+                yield f"{provider.value} koppelt {name}={theirs}, maar gekozen is {name}={ours}"
+        if chosen.year is not None and record.year is not None and abs(record.year - chosen.year) > 1:
+            yield f"{provider.value} geeft jaar {record.year}, gekozen titel is van {chosen.year}"
+
+
 @dataclass(frozen=True)
 class Identification:
     kind: MediaKind
@@ -87,6 +106,7 @@ class Identification:
     searches: dict[ProviderName, LookupResult]
     details: dict[ProviderName, LookupResult]
     notes: tuple[str, ...] = field(default_factory=tuple)
+    warnings: tuple[str, ...] = field(default_factory=tuple)  # mogelijk verkeerde koppeling: controleren
 
 
 class IdentificationService:
@@ -129,9 +149,18 @@ class IdentificationService:
         options: tuple[Candidate, ...] = ()
         for provider in PRIMARY_ORDER[kind]:
             result = searches.get(provider)
-            if result is None or not result.ok:
+            if result is None or result.status not in (LookupStatus.FOUND, LookupStatus.NOT_FOUND):
                 continue
-            choice = choose_candidate(result.value, title, year)
+            choice = choose_candidate(result.value, title, year) if result.ok else Choice(None)
+            if choice.chosen is None and year is not None:
+                # Providers filteren soms strikt op jaar; zoek opnieuw zonder jaar en sta 1 jaar verschil toe.
+                retry = self._q.search(kind, title, None, [provider], cancel)[provider]
+                if retry.ok:
+                    second = choose_candidate(retry.value, title, year)
+                    if second.chosen or second.options:
+                        choice = Choice(second.chosen, second.options, second.reason + " (gezocht zonder jaar)")
+            if choice.chosen is None and not choice.options:
+                continue
             if choice.chosen:
                 chosen = choice.chosen
                 notes.append(f"Gekozen bij {provider.value}: {choice.reason}")
@@ -154,6 +183,8 @@ class IdentificationService:
                     chosen = fallback
                 details.update(self._details(kind, ids, [ProviderName.OMDB], cancel))
 
+        warnings = tuple(consistency_warnings(chosen, ids, details)) if chosen else ()
+
         if chosen is None:
             status = LookupStatus.NOT_FOUND
             if options:
@@ -162,7 +193,7 @@ class IdentificationService:
             status = LookupStatus.FOUND
             if ids.imdb is None:
                 notes.append("Geen IMDb-ID gevonden.")
-        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes))
+        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes), warnings)
 
     def _omdb_by_variants(self, kind, title, year, extra_titles, cancel, notes) -> Candidate | None:
         for variant in title_variants(title, *extra_titles):

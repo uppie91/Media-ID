@@ -39,6 +39,8 @@ media-id query serie "Breaking Bad"
 media-id query serie --imdb tt0903747
 media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
+media-id query afleveringen --imdb tt0303461 --seizoen 1 --vergelijk   # providers naast elkaar, verschillen gemarkeerd
+media-id controle series                                                # vaste lijst lastige series tegen de echte API's
 ```
 
 Bij `query film` en `query serie` op titel kiest Media-ID eerst één kandidaat, maar alleen bij een duidelijke titel- en

@@ -19,6 +19,20 @@ def _collapse_punctuation(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_QUALIFIER_RE = re.compile(r"\s*[\(\[]\s*(\d{4}|[A-Za-z]{2,3})\s*[\)\]]\s*$")
+
+
+def split_title_qualifier(title: str) -> tuple[str, str | None]:
+    """Splits een achtervoegsel zoals ``(2005)``, ``(US)`` of ``[UK]`` af: ``("Doctor Who", "2005")``.
+
+    TVDB gebruikt zulke achtervoegsels om remakes en landversies met dezelfde titel te onderscheiden.
+    """
+    match = _QUALIFIER_RE.search(title)
+    if not match or match.start() == 0:
+        return title.strip(), None
+    return title[: match.start()].strip(), match.group(1)
+
+
 def normalize_title(title: str) -> str:
     """Vergelijkingssleutel: zonder accenten, hoofdletters, leestekens en '&'/'and'-verschil."""
     text = strip_diacritics(unicodedata.normalize("NFC", title)).casefold()
@@ -59,10 +73,21 @@ def title_variants(*titles: str | None) -> list[str]:
 
 
 def titles_match(a: str | None, b: str | None) -> bool:
+    """Gelijke titels, ongeacht accenten, leestekens, '&', lidwoord vooraan of een
+    achtervoegsel als ``(2005)``/``(US)``. Het jaar moet apart worden gecontroleerd."""
     if not a or not b:
         return False
-    na, nb = normalize_title(a), normalize_title(b)
-    if na == nb:
-        return True
-    sa, sb = strip_leading_article(na) or na, strip_leading_article(nb) or nb
-    return sa == sb
+    for x in {a, split_title_qualifier(a)[0]}:
+        for y in {b, split_title_qualifier(b)[0]}:
+            nx, ny = normalize_title(x), normalize_title(y)
+            if nx and ny and (nx == ny or (strip_leading_article(nx) or nx) == (strip_leading_article(ny) or ny)):
+                return True
+    return False
+
+
+def qualifier_year(title: str | None) -> int | None:
+    """Jaar uit een achtervoegsel als ``Doctor Who (2005)``, anders ``None``."""
+    if not title:
+        return None
+    qualifier = split_title_qualifier(title)[1]
+    return int(qualifier) if qualifier and qualifier.isdigit() else None
