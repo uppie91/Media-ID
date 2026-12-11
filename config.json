@@ -1,0 +1,17 @@
+{
+  "omdb_key": "d40e460f",
+  "tvdb_key": "7402a2c3-d1c8-4f71-8eb5-30a47ddae357",
+  "tvdb_pin": null,
+  "tmdb_api_key": "b65bcc33d0283f3ff7e9a31ad885d5c6",
+  "tmdb_read_token": "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJiNjViY2MzM2QwMjgzZjNmZjdlOWEzMWFkODg1ZDVjNiIsIm5iZiI6MTc4NDQ2OTg3Ni4wNzMsInN1YiI6IjZhNWNkOTc0N2I0YTI5YWU1MjcyNThjZiIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.tImCOkT6SDJsZTfjtUvjv444PWSY9qmRMzzX0wddsrc",
+  "media_root": "\\\\RASNAS\\",
+  "movies_root": "\\\\RASNAS\\Films-on-RasNas12",
+  "series_root": "\\\\RASNAS\\TVShows-on-RasNas12",
+  "season_order": "official",
+  "specials_mode": "auto",
+  "date_format": "yyyymmdd",
+  "tree_header_state": "000000ff000000000000000100000001000000000000000000000000000000000000000000000002c9000000040100000100000000000000000300000064ffffffff0000008100000000000000040000020800000001000000000000002000000001000000030000003d0000000100000003000000640000000100000003000003e8000000006400000000000000000000000000000001",
+  "min_series_year": 1920,
+  "scan_subdirs_one_level": true,
+  "video_exts": ".mkv,.mp4,.m4v,.avi,.mov,.wmv,.mpg,.mpeg,.ts,.flv,.webm,.3gp,.3g2,.m2ts,.mts,.mk3d,.ogv,.vob,.divx,.xvid,.srt"
+}
