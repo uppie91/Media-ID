@@ -37,6 +37,7 @@ media-id query film "The Matrix" --zoeken          # alleen de ruwe zoekresultat
 media-id query film --imdb tt0133093
 media-id query serie "Breaking Bad"
 media-id query serie "Doctor Who"                  # meerdere treffers: genummerde keuzelijst, kies met het nummer
+media-id query film "Dune" --alles                 # keuzelijst met álle vervolgdelen/ondertitels (standaard de 8 bekendste)
 media-id query serie "Doctor Who" --keuze 2        # kies zonder te vragen
 media-id query serie "Sherlock" --kies             # toon de keuzelijst altijd, ook bij één duidelijke match
 media-id query serie --imdb tt0903747

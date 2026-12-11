@@ -45,7 +45,7 @@ def _year(c: Candidate) -> int | None:
     return c.year if c.year is not None else qualifier_year(c.title)
 
 
-def _matches(c: Candidate, title: str) -> bool:
+def matches_title(c: Candidate, title: str) -> bool:
     return titles_match(c.title, title) or titles_match(c.original_title, title)
 
 
@@ -53,10 +53,10 @@ def _related(c: Candidate, title: str) -> bool:
     return title_extends(c.title, title) or title_extends(c.original_title, title)
 
 
-def list_options(candidates: tuple[Candidate, ...], title: str, limit: int = 20) -> tuple[Candidate, ...]:
+def list_options(candidates: tuple[Candidate, ...], title: str, limit: int = 40) -> tuple[Candidate, ...]:
     """Kandidaten voor een keuzelijst: gelijke titels én titels die erop voortbouwen
     (vervolgdelen, 'Titel: Ondertitel'). Valt terug op alle resultaten als niets past."""
-    picked = tuple(c for c in candidates if _matches(c, title) or _related(c, title))
+    picked = tuple(c for c in candidates if matches_title(c, title) or _related(c, title))
     return (picked or candidates)[:limit]
 
 
@@ -205,7 +205,7 @@ class IdentificationService:
 
     @staticmethod
     @staticmethod
-    def all_options(result: "Identification", limit: int = 20) -> tuple[Candidate, ...]:
+    def all_options(result: "Identification", limit: int = 40) -> tuple[Candidate, ...]:
         """Kandidaten voor de keuzelijst bij de eerste bruikbare primaire provider."""
         for provider in PRIMARY_ORDER[result.kind]:
             search = result.searches.get(provider)
