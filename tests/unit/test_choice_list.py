@@ -97,3 +97,13 @@ def test_kies_toont_altijd_lijst():
     code, text, asked = run(["query", "serie", "Doctor Who", "--jaar", "2005", "--kies"], answers=["1"])
     assert "Meerdere kandidaten" in text and len(asked) == 1
     assert "Gevonden: Doctor Who (2005)" in text
+
+
+def test_jaar_niet_dubbel_bij_tvdb_titel():
+    from media_tools.cli import _line
+    from media_tools.domain.models import ProviderIds, ProviderName, SeriesRecord
+
+    record = SeriesRecord(ProviderName.TVDB, "Doctor Who (2005)", 2005, ProviderIds(tvdb=78804))
+    assert _line(record).startswith("Doctor Who (2005)  tvdb=78804")
+    other = SeriesRecord(ProviderName.TVDB, "Shameless (US)", 2011, ProviderIds(tvdb=161511))
+    assert _line(other).startswith("Shameless (US) (2011)")
