@@ -41,11 +41,11 @@ MAZE = (
 
 def test_lijst_van_jeroen_staat_in_de_cases():
     case = next(c for c in load_cases() if c["titel"] == "Doctor Who")
-    assert case["imdb"] == "tt0436992" and len(case["specials"]) == 23
-    assert [s["nr"] for s in case["specials"]][:3] == [2, 4, 5]
+    assert case["imdb"] == "tt0436992" and len(case["specials"]) == 22
+    assert [s["nr"] for s in case["specials"]][:3] == [2, 4, 7]
     assert case["specials"][-1] == {"nr": 161, "titel": "The Power of the Doctor", "jaar": 2022, "tvdb": 9391096}
     assert len({s["tvdb"] for s in case["specials"] if s["tvdb"]}) == 22
-    assert any(s["titel"] == "The Infinite Quest" and s["tvdb"] is None for s in case["specials"])
+    assert not any(s["titel"] == "The Infinite Quest" for s in case["specials"])
 
 
 def test_tvmaze_koppeling_op_datum_en_titel():

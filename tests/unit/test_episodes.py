@@ -147,14 +147,16 @@ def dw_season():
 
 def test_specials_alleen_echte_met_tvdb_nummering_en_gekoppelde_ids():
     r = EpisodeService(dw_specials(MAZE_OK)).episodes(dw_season())
-    assert [ln.number for ln in r.lines] == [2, 5]  # The Infinite Quest telt mee (Jeroen)
+    assert [ln.number for ln in r.lines] == [2]
     line = r.lines[0]
     assert line.ids == {"tvdb": 311603, "tmdb": 1001, "tvmaze": 51}  # TMDb nummert hem E07: koppeling op datum/titel
     assert r.language == "en"
     reasons = {ln.number: ln.note for ln in r.extras}
     assert reasons[1] == "korter dan 40 min"
     assert reasons[3] == "korter dan 40 min"
-    assert any("2 echte specials; 2 extra's" in n for n in r.notes)
+    assert reasons[5].startswith("handmatig uitgesloten: tekenfilm")  # The Infinite Quest
+    assert any("1 echte specials; 3 extra's" in n for n in r.notes)
+    assert any("The Infinite Quest: handmatig uitgesloten" in n for n in r.notes)
 
 
 def test_specials_zonder_tvmaze_niet_gefilterd_maar_gemeld():
@@ -182,7 +184,8 @@ def test_cli_toont_extras_met_reden():
     out = io.StringIO()
     _print_episodes("Doctor Who (2005)", r, out, show_extras=True)
     text = out.getvalue()
-    assert "2 specials" in text and "Extra's in seizoen 0 (2)" in text
+    assert "1 special" in text and "Extra's in seizoen 0 (3)" in text
+    assert "handmatig uitgesloten: tekenfilm" in text
     assert "korter dan 40 min" in text
     out = io.StringIO()
     _print_episodes("Doctor Who (2005)", r, out)

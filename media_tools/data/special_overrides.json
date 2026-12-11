@@ -3,7 +3,9 @@
   "series": {
     "78804": {
       "naam": "Doctor Who (2005)",
-      "uitsluiten": [],
+      "uitsluiten": [
+        {"titel": "The Infinite Quest", "jaar": 2007, "reden": "tekenfilm, uitgebracht tijdens seizoen 3; geen echte special (Jeroen, 11-12-2026)"}
+      ],
       "toevoegen": []
     }
   }
