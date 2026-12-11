@@ -1,0 +1,3 @@
+{"status": "success", "data": {"series": {"id": 81189}, "episodes": [
+  {"id": 349235, "name": "Cat's in the Bag...", "number": 2, "seasonNumber": 1, "aired": "2008-01-27", "runtime": 48}
+]}, "links": {"prev": "x", "self": "y", "next": null}}

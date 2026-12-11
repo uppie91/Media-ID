@@ -1,0 +1,8 @@
+{"id": 1396, "name": "Breaking Bad", "first_air_date": "2008-01-20", "number_of_seasons": 5,
+ "genres": [{"id": 18, "name": "Drama"}], "overview": "Een scheikundeleraar.", "vote_average": 8.9, "vote_count": 15000,
+ "external_ids": {"imdb_id": "tt0903747", "tvdb_id": 81189},
+ "seasons": [
+  {"id": 3577, "season_number": 1, "name": "Season 1", "air_date": "2008-01-20", "episode_count": 7},
+  {"id": 3572, "season_number": 0, "name": "Specials", "air_date": "2009-02-17", "episode_count": 9},
+  {"id": 3573, "season_number": 2, "name": "Season 2", "air_date": "2009-03-08", "episode_count": 13}
+ ]}

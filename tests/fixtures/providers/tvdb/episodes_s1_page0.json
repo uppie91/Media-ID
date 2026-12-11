@@ -1,0 +1,4 @@
+{"status": "success", "data": {"series": {"id": 81189}, "episodes": [
+  {"id": 349232, "name": "Pilot", "number": 1, "seasonNumber": 1, "aired": "2008-01-20", "runtime": 58, "overview": "Walter krijgt slecht nieuws."},
+  {"id": 999999, "name": "Andere seizoen", "number": 1, "seasonNumber": 2, "aired": "2009-03-08"}
+]}, "links": {"prev": null, "self": "x", "next": "https://api4.thetvdb.com/v4/series/81189/episodes/official?page=1"}}

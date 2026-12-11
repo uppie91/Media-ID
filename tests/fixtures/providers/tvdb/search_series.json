@@ -1,0 +1,5 @@
+{"status": "success", "data": [
+  {"objectID": "series-81189", "tvdb_id": "81189", "name": "Breaking Bad", "year": "2008", "type": "series",
+   "overview": "Een scheikundeleraar.", "remote_ids": [{"id": "tt0903747", "type": 2, "sourceName": "IMDB"}, {"id": "1396", "type": 12, "sourceName": "TheMovieDB.com"}]},
+  {"objectID": "series-x", "name": "Kapot resultaat zonder ID"}
+]}
