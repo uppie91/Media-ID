@@ -144,7 +144,8 @@ class LookupResult(Generic[T]):
     status: LookupStatus
     value: T | None = None
     message: str = ""
-    attempts: int = 0
+    attempts: int = 0  # totaal aantal HTTP-verzoeken voor deze opvraging
+    retries: int = 0  # waarvan herhaalde pogingen na een tijdelijke fout
 
     @property
     def ok(self) -> bool:

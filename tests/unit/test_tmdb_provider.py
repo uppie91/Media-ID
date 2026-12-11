@@ -126,3 +126,15 @@ def test_geweigerde_sleutel(caplog):
 def test_check_ok():
     t = FakeTransport().add("GET", "/3/configuration", resp(200, {"images": {"base_url": "x"}}))
     assert provider(t).check().ok
+
+
+def test_retries_tellen_alleen_herhalingen():
+    t = (FakeTransport()
+         .add("GET", "/3/find/tt0133093", resp(200, fixture("tmdb/find_movie.json")))
+         .add("GET", "/3/movie/603", resp(200, fixture("tmdb/movie.json"))))
+    result = provider(t).get_movie(ProviderIds(imdb="tt0133093"))
+    assert result.attempts == 2 and result.retries == 0  # twee verschillende verzoeken, geen herhaling
+
+    t = FakeTransport().add("GET", "/3/movie/603", resp(503), resp(200, fixture("tmdb/movie.json")))
+    result = provider(t).get_movie(ProviderIds(tmdb=603))
+    assert result.ok and result.attempts == 2 and result.retries == 1

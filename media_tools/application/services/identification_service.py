@@ -39,6 +39,8 @@ class Choice:
     chosen: Candidate | None
     options: tuple[Candidate, ...] = ()  # bij twijfel: de kandidaten waaruit gekozen moet worden
     reason: str = ""
+    ambiguous: bool = False  # meerdere titels die echt overeenkomen: de gebruiker moet kiezen
+    weak: bool = False  # gekozen terwijl de titel afwijkt: een andere bron met een gelijke titel gaat voor
 
 
 def _year(c: Candidate) -> int | None:
@@ -69,20 +71,20 @@ def choose_candidate(candidates: tuple[Candidate, ...], title: str, year: int | 
         if len(exact) == 1:
             return Choice(exact[0], reason="titel en jaar komen overeen")
         if len(exact) > 1:
-            return Choice(None, tuple(exact), "meerdere kandidaten met dezelfde titel en hetzelfde jaar")
+            return Choice(None, tuple(exact), "meerdere kandidaten met dezelfde titel en hetzelfde jaar", ambiguous=True)
         near = [c for c in matching if c.year is not None and abs(c.year - year) == 1]
         if len(near) == 1:
             return Choice(near[0], reason=f"titel komt overeen, jaar wijkt 1 af ({near[0].year})")
         if len(near) > 1:
-            return Choice(None, tuple(near), "meerdere kandidaten binnen 1 jaar")
+            return Choice(None, tuple(near), "meerdere kandidaten binnen 1 jaar", ambiguous=True)
         same_year = [c for c in candidates if c.year == year]
         if len(same_year) == 1 and len(candidates) == 1:
-            return Choice(same_year[0], reason="enige resultaat in dat jaar; titel wijkt af")
+            return Choice(same_year[0], reason="enige resultaat in dat jaar; titel wijkt af", weak=True)
         return Choice(None, list_options(candidates, title), "geen kandidaat met deze titel in dat jaar")
     if len(matching) == 1:
         return Choice(matching[0], reason="titel komt overeen")
     if len(matching) > 1:
-        return Choice(None, list_options(candidates, title), "meerdere kandidaten met deze titel; geef een jaar op")
+        return Choice(None, list_options(candidates, title), "meerdere kandidaten met deze titel; geef een jaar op", ambiguous=True)
     return Choice(None, list_options(candidates, title), "geen kandidaat met deze titel")
 
 
@@ -162,6 +164,7 @@ class IdentificationService:
 
         chosen: Candidate | None = None
         options: tuple[Candidate, ...] = ()
+        weak: tuple[ProviderName, Choice] | None = None
         for provider in PRIMARY_ORDER[kind]:
             result = searches.get(provider)
             if result is None or result.status not in (LookupStatus.FOUND, LookupStatus.NOT_FOUND):
@@ -173,8 +176,12 @@ class IdentificationService:
                 if retry.ok:
                     second = choose_candidate(retry.value, title, year)
                     if second.chosen or second.options:
-                        choice = Choice(second.chosen, second.options, second.reason + " (gezocht zonder jaar)")
+                        choice = Choice(second.chosen, second.options, second.reason + " (gezocht zonder jaar)", second.ambiguous, second.weak)
             if choice.chosen is None and not choice.options:
+                continue
+            if choice.chosen and choice.weak:
+                if weak is None:
+                    weak = (provider, choice)
                 continue
             if choice.chosen:
                 chosen = choice.chosen
@@ -183,7 +190,16 @@ class IdentificationService:
             if not options:
                 options = choice.options
                 notes.append(f"{provider.value}: {choice.reason}")
+            if choice.ambiguous:
+                # Een hogere bron ziet meerdere titels die echt overeenkomen: niet stilletjes
+                # een andere bron laten kiezen, maar de gebruiker laten kiezen.
+                break
 
+        if chosen is None and weak is not None and not any(c for c in options if matches_title(c, title)):
+            provider, choice = weak
+            chosen = choice.chosen
+            options = ()
+            notes.append(f"Gekozen bij {provider.value}: {choice.reason}")
         return self._complete(kind, title, year, chosen, options, searches, notes, cancel)
 
     def confirm(
