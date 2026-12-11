@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tests/tools
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets en lokale configuratie: nooit committen
+.env
+.env.*
+!.env.example
+config.json
+secrets*.json
+API-s.txt
+
+# Editors/OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
