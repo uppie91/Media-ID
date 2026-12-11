@@ -20,8 +20,8 @@ def tvdb(n, title, aired, pid, runtime=60, before=None, after=None):
                          airs_before_season=before, airs_before_episode=1 if before else None, airs_after_season=after)
 
 
-def maze(title, aired, kind):
-    return EpisodeRecord(MZ, 0, 0, title, aired, special_type=kind)
+def maze(title, aired, kind, runtime=None):
+    return EpisodeRecord(MZ, 0, 0, title, aired, runtime_minutes=runtime, special_type=kind)
 
 
 TVDB_S0 = (
@@ -58,6 +58,23 @@ def test_zelfde_dag_zonder_titelmatch_wordt_niet_gekoppeld():
     only_one = (maze("The Christmas Invasion", "2005-12-25", "significant_special"),)
     by_nr = {r.episode.number: r for r in collect(TVDB_S0, only_one, (), set())}
     assert by_nr[2].tvmaze is not None and by_nr[3].tvmaze is None  # Graske niet aan Christmas Invasion
+
+
+def test_andere_titel_zelfde_dag_koppelt_op_lengte():
+    """Live gezien: 'The End of Time (1)' en een minisode van 3 min op dezelfde dag."""
+    tv = (tvdb(16, "The End of Time (1)", "2009-12-25", 6101698, runtime=60, after=4),
+          tvdb(171, "A Ghost Story for Christmas", "2009-12-25", 950, runtime=3, after=4))
+    mz = (maze("The End of Time, Part One", "2009-12-25", "significant_special", runtime=60),
+          maze("A Ghost Story for Christmas", "2009-12-25", "insignificant_special", runtime=3))
+    by_nr = {r.episode.number: r for r in collect(tv, mz, (), {6101698})}
+    assert by_nr[16].tvmaze_significant
+    assert by_nr[171].tvmaze.special_type == "insignificant_special"
+
+
+def test_te_groot_lengteverschil_koppelt_niet():
+    tv = (tvdb(16, "The End of Time (1)", "2009-12-25", 1, runtime=60), tvdb(171, "Ghost", "2009-12-25", 2, runtime=3))
+    mz = (maze("Iets anders", "2009-12-25", "significant_special", runtime=30),)
+    assert all(r.tvmaze is None for r in collect(tv, mz, (), set()))
 
 
 def test_regels_scoren():

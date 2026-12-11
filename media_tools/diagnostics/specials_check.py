@@ -74,28 +74,48 @@ def _days(a: str | None, b: str | None) -> int | None:
         return None
 
 
-def _match(episode: EpisodeRecord, others: tuple[EpisodeRecord, ...], same_day: int) -> EpisodeRecord | None:
-    """Zelfde special bij een andere bron: datum (±1 dag) én titel; alleen op datum als er
-    die dag maar één TVDB-special was (anders kan het net zo goed een extra zijn)."""
-    near = [o for o in others if (d := _days(episode.aired, o.aired)) is not None and d <= 1]
-    titled = [o for o in near if episode.title and o.title and titles_match(episode.title, o.title)]
-    if titled:
-        return titled[0]
-    return near[0] if len(near) == 1 and same_day == 1 else None
+RUNTIME_TOLERANCE = 15  # minuten
+
+
+def _assign(tvdb: tuple[EpisodeRecord, ...], others: tuple[EpisodeRecord, ...]) -> dict[int, EpisodeRecord]:
+    """Koppel specials van een andere bron aan TVDB-afleveringen (sleutel: TVDB-nummer).
+
+    Eerst op datum (±1 dag) én titel. Zonder titelmatch: als er die dag maar één TVDB-special
+    is, die; anders de TVDB-special met de dichtstbijzijnde lengte (max. 15 min verschil),
+    zodat bijv. 'The End of Time, Part One' (60 min) niet aan een minisode van 3 min hangt.
+    """
+    result: dict[int, tuple[EpisodeRecord, bool]] = {}
+    for o in others:
+        near = [e for e in tvdb if (d := _days(e.aired, o.aired)) is not None and d <= 1]
+        if not near:
+            continue
+        titled = [e for e in near if e.title and o.title and titles_match(e.title, o.title)]
+        if titled:
+            best, by_title = titled[0], True
+        elif len(near) == 1:
+            best, by_title = near[0], False
+        else:
+            timed = [e for e in near if e.runtime_minutes and o.runtime_minutes]
+            if not timed:
+                continue
+            best = min(timed, key=lambda e: abs(e.runtime_minutes - o.runtime_minutes))
+            if abs(best.runtime_minutes - o.runtime_minutes) > RUNTIME_TOLERANCE:
+                continue
+            by_title = False
+        current = result.get(best.number)
+        if current is None or (by_title and not current[1]):
+            result[best.number] = (o, by_title)
+    return {n: o for n, (o, _) in result.items()}
 
 
 def collect(tvdb: tuple[EpisodeRecord, ...], tvmaze: tuple[EpisodeRecord, ...], tmdb: tuple[EpisodeRecord, ...],
             expected_ids: set[int]) -> list[SpecialSignals]:
-    per_day: dict[str, int] = {}
-    for e in tvdb:
-        if e.aired:
-            per_day[e.aired[:10]] = per_day.get(e.aired[:10], 0) + 1
-    rows = []
-    for e in sorted(tvdb, key=lambda e: e.number):
-        same_day = per_day.get((e.aired or "")[:10], 1)
-        rows.append(SpecialSignals(e, e.provider_episode_id in expected_ids, _match(e, tvmaze, same_day),
-                                   _match(e, tmdb, same_day) is not None))
-    return rows
+    maze = _assign(tvdb, tvmaze)
+    in_tmdb = _assign(tvdb, tmdb)
+    return [
+        SpecialSignals(e, e.provider_episode_id in expected_ids, maze.get(e.number), e.number in in_tmdb)
+        for e in sorted(tvdb, key=lambda e: e.number)
+    ]
 
 
 @dataclass(frozen=True)
