@@ -74,28 +74,74 @@ def _days(a: str | None, b: str | None) -> int | None:
         return None
 
 
-def _match(episode: EpisodeRecord, others: tuple[EpisodeRecord, ...], same_day: int) -> EpisodeRecord | None:
-    """Zelfde special bij een andere bron: datum (±1 dag) én titel; alleen op datum als er
-    die dag maar één TVDB-special was (anders kan het net zo goed een extra zijn)."""
-    near = [o for o in others if (d := _days(episode.aired, o.aired)) is not None and d <= 1]
-    titled = [o for o in near if episode.title and o.title and titles_match(episode.title, o.title)]
-    if titled:
-        return titled[0]
-    return near[0] if len(near) == 1 and same_day == 1 else None
+RUNTIME_TOLERANCE = 15  # minuten
+
+
+def _assign(tvdb: tuple[EpisodeRecord, ...], others: tuple[EpisodeRecord, ...]) -> dict[int, EpisodeRecord]:
+    """Koppel specials van een andere bron aan TVDB-afleveringen (sleutel: TVDB-nummer).
+
+    Eerst op datum (±1 dag) én titel. Zonder titelmatch: als er binnen ±1 dag maar één
+    TVDB-special is, die; anders de TVDB-special met de dichtstbijzijnde lengte (max. 15 min
+    verschil; een lengte van 0 of leeg betekent 'onbekend' en telt niet mee),
+    zodat bijv. 'The End of Time, Part One' (60 min) niet aan een minisode van 3 min hangt.
+    """
+    result: dict[int, tuple[EpisodeRecord, bool]] = {}
+    for o in others:
+        near = [e for e in tvdb if (d := _days(e.aired, o.aired)) is not None and d <= 1]
+        if not near:
+            continue
+        titled = [e for e in near if e.title and o.title and titles_match(e.title, o.title)]
+        if titled:
+            best, by_title = titled[0], True
+        elif len(near) == 1:
+            best, by_title = near[0], False
+        else:
+            # bewust truthy: lengte 0 is bij deze bronnen "onbekend", geen echte lengte
+            timed = [e for e in near if e.runtime_minutes and o.runtime_minutes]
+            if not timed:
+                continue
+            best = min(timed, key=lambda e: abs(e.runtime_minutes - o.runtime_minutes))
+            if abs(best.runtime_minutes - o.runtime_minutes) > RUNTIME_TOLERANCE:
+                continue
+            by_title = False
+        current = result.get(best.number)
+        if current is None or (by_title and not current[1]):
+            result[best.number] = (o, by_title)
+    return {n: o for n, (o, _) in result.items()}
 
 
 def collect(tvdb: tuple[EpisodeRecord, ...], tvmaze: tuple[EpisodeRecord, ...], tmdb: tuple[EpisodeRecord, ...],
             expected_ids: set[int]) -> list[SpecialSignals]:
-    per_day: dict[str, int] = {}
-    for e in tvdb:
-        if e.aired:
-            per_day[e.aired[:10]] = per_day.get(e.aired[:10], 0) + 1
-    rows = []
-    for e in sorted(tvdb, key=lambda e: e.number):
-        same_day = per_day.get((e.aired or "")[:10], 1)
-        rows.append(SpecialSignals(e, e.provider_episode_id in expected_ids, _match(e, tvmaze, same_day),
-                                   _match(e, tmdb, same_day) is not None))
-    return rows
+    maze = _assign(tvdb, tvmaze)
+    in_tmdb = _assign(tvdb, tmdb)
+    return [
+        SpecialSignals(e, e.provider_episode_id in expected_ids, maze.get(e.number), e.number in in_tmdb)
+        for e in sorted(tvdb, key=lambda e: e.number)
+    ]
+
+
+def verify_reference(specials: list[dict[str, Any]], tvdb: tuple[EpisodeRecord, ...]) -> list[str]:
+    """Controleer de referentielijst zelf: bestaat elk ID, hoort de titel erbij, klopt het nummer?
+
+    Bij een onbekend of verkeerd ID wordt de TVDB-aflevering met dezelfde titel voorgesteld.
+    """
+    by_id = {e.provider_episode_id: e for e in tvdb}
+    problems = []
+    for s in specials:
+        e = by_id.get(s.get("tvdb"))
+        want = s.get("titel")
+        if e is None:
+            alt = next((x for x in tvdb if want and x.title and titles_match(want, x.title)), None)
+            hint = f"; TVDB heeft '{want}' als S00E{alt.number:02d} met ID {alt.provider_episode_id}" if alt else ""
+            problems.append(f"ID {s.get('tvdb')} ({want}) bestaat niet in TVDB seizoen 0{hint}")
+            continue
+        if want and e.title and not titles_match(want, e.title):
+            alt = next((x for x in tvdb if x.title and titles_match(want, x.title)), None)
+            hint = f"; '{want}' is S00E{alt.number:02d} met ID {alt.provider_episode_id}" if alt else ""
+            problems.append(f"titel: ID {e.provider_episode_id} is bij TVDB '{e.title}', niet '{want}'{hint}")
+        if s.get("nr") is not None and s["nr"] != e.number:
+            problems.append(f"nummer: '{e.title}' (ID {e.provider_episode_id}) is bij TVDB S00E{e.number:02d}, lijst zegt E{s['nr']:02d}")
+    return problems
 
 
 @dataclass(frozen=True)
@@ -152,10 +198,16 @@ def run_specials_check(service, out: TextIO, path: Path | None = None, verbose: 
         rows = collect(tvdb.value, maze.value if maze is not None and maze.ok else (), tmdb.value if tmdb is not None and tmdb.ok else (), expected_ids)
         print(f"  TVDB seizoen 0: {len(rows)} afleveringen, waarvan {sum(r.expected for r in rows)} echte specials volgens de lijst"
               f" ({len(expected_ids)} verwacht)\n", file=out)
-        missing = expected_ids - {r.episode.provider_episode_id for r in rows}
-        if missing:
-            print(f"  ! niet gevonden in TVDB seizoen 0: {sorted(missing)}", file=out)
-            status = 1
+        problems = verify_reference(case["specials"], tvdb.value)
+        if problems:
+            print("  Controle van de referentielijst (ID, titel en nummer tegen TVDB):", file=out)
+            for p in problems:
+                print(f"    ! {p}", file=out)
+            if any(p.startswith(("ID ", "titel")) for p in problems):
+                status = 1
+        else:
+            print("  Referentielijst klopt: alle ID's bestaan in TVDB seizoen 0 met dezelfde titel en hetzelfde nummer.", file=out)
+        print(file=out)
 
         print(f"  {'echt':4} {'nr':>4}  {'titel':38} {'datum':10} {'min':>4} {'vóór':>6} {'na':>3} {'film':4}  {'tvmaze':22} tmdb", file=out)
         for r in rows:

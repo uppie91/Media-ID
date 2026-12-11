@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import json
 
-from media_tools.diagnostics.specials_check import collect, load_cases, run_specials_check, score
+from media_tools.diagnostics.specials_check import collect, load_cases, run_specials_check, score, verify_reference
 from media_tools.domain.models import EpisodeRecord, LookupResult, LookupStatus, ProviderName
 from media_tools.infrastructure.providers.tvdb import TVDBProvider
 from media_tools.infrastructure.providers.tvmaze import TVMazeProvider
@@ -20,8 +20,8 @@ def tvdb(n, title, aired, pid, runtime=60, before=None, after=None):
                          airs_before_season=before, airs_before_episode=1 if before else None, airs_after_season=after)
 
 
-def maze(title, aired, kind):
-    return EpisodeRecord(MZ, 0, 0, title, aired, special_type=kind)
+def maze(title, aired, kind, runtime=None):
+    return EpisodeRecord(MZ, 0, 0, title, aired, runtime_minutes=runtime, special_type=kind)
 
 
 TVDB_S0 = (
@@ -41,9 +41,10 @@ MAZE = (
 
 def test_lijst_van_jeroen_staat_in_de_cases():
     case = next(c for c in load_cases() if c["titel"] == "Doctor Who")
-    assert case["imdb"] == "tt0436992" and len(case["specials"]) == 19
+    assert case["imdb"] == "tt0436992" and len(case["specials"]) == 22
     assert [s["nr"] for s in case["specials"]][:3] == [2, 4, 7]
-    assert case["specials"][-1] == {"nr": 157, "titel": "Revolution of the Daleks", "jaar": 2021, "tvdb": 7615160}
+    assert case["specials"][-1] == {"nr": 161, "titel": "The Power of the Doctor", "jaar": 2022, "tvdb": 9391096}
+    assert len({s["tvdb"] for s in case["specials"]}) == 22
 
 
 def test_tvmaze_koppeling_op_datum_en_titel():
@@ -58,6 +59,23 @@ def test_zelfde_dag_zonder_titelmatch_wordt_niet_gekoppeld():
     only_one = (maze("The Christmas Invasion", "2005-12-25", "significant_special"),)
     by_nr = {r.episode.number: r for r in collect(TVDB_S0, only_one, (), set())}
     assert by_nr[2].tvmaze is not None and by_nr[3].tvmaze is None  # Graske niet aan Christmas Invasion
+
+
+def test_andere_titel_zelfde_dag_koppelt_op_lengte():
+    """Live gezien: 'The End of Time (1)' en een minisode van 3 min op dezelfde dag."""
+    tv = (tvdb(16, "The End of Time (1)", "2009-12-25", 6101698, runtime=60, after=4),
+          tvdb(171, "A Ghost Story for Christmas", "2009-12-25", 950, runtime=3, after=4))
+    mz = (maze("The End of Time, Part One", "2009-12-25", "significant_special", runtime=60),
+          maze("A Ghost Story for Christmas", "2009-12-25", "insignificant_special", runtime=3))
+    by_nr = {r.episode.number: r for r in collect(tv, mz, (), {6101698})}
+    assert by_nr[16].tvmaze_significant
+    assert by_nr[171].tvmaze.special_type == "insignificant_special"
+
+
+def test_te_groot_lengteverschil_koppelt_niet():
+    tv = (tvdb(16, "The End of Time (1)", "2009-12-25", 1, runtime=60), tvdb(171, "Ghost", "2009-12-25", 2, runtime=3))
+    mz = (maze("Iets anders", "2009-12-25", "significant_special", runtime=30),)
+    assert all(r.tvmaze is None for r in collect(tv, mz, (), set()))
 
 
 def test_regels_scoren():
@@ -128,3 +146,17 @@ def test_tvmaze_specials_ophalen():
     specials = TVMazeProvider(make_http(t, "tvmaze")).get_specials(ProviderIds(tvmaze=169)).value
     assert [(s.title, s.special_type) for s in specials] == [("Minisode", "insignificant_special")]
     assert t.requests[-1].params == {"specials": 1}
+
+
+def test_referentielijst_wordt_zelf_gecontroleerd():
+    specials = [
+        {"nr": 2, "titel": "The Christmas Invasion", "tvdb": 311603},          # klopt
+        {"nr": 3, "titel": "The Runaway Bride", "tvdb": 306978},               # nummer wijkt af
+        {"nr": 5, "titel": "Attack of the Graske", "tvdb": 902},               # ID hoort bij Time Crash
+        {"nr": 9, "titel": "Doctor Who Confidential: A New Dimension", "tvdb": 1},  # ID bestaat niet
+    ]
+    problems = verify_reference(specials, TVDB_S0)
+    assert len(problems) == 3
+    assert "nummer: 'The Runaway Bride' (ID 306978) is bij TVDB S00E04, lijst zegt E03" in problems
+    assert any(p.startswith("titel: ID 902 is bij TVDB 'Time Crash'") and "S00E03 met ID 901" in p for p in problems)
+    assert any(p.startswith("ID 1 (") and "S00E01 met ID 900" in p for p in problems)
