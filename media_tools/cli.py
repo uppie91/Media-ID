@@ -9,6 +9,8 @@ Voorbeelden::
     media-id query film "The Matrix" --zoeken               (alleen ruwe zoekresultaten)
     media-id query film --imdb tt0133093
     media-id query serie "Breaking Bad"
+    media-id query serie "Doctor Who"                       (meerdere treffers: genummerde keuzelijst)
+    media-id query serie "Doctor Who" --keuze 2             (kies zonder te vragen)
     media-id query serie --imdb tt0903747
     media-id query seizoenen --tvdb 81189 --volgorde dvd
     media-id query afleveringen --imdb tt0903747 --seizoen 1
@@ -20,7 +22,7 @@ import argparse
 import json
 import logging
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, is_dataclass
 from enum import Enum
 from typing import Any, TextIO
@@ -91,6 +93,8 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
     q.add_argument("--provider", action="append", choices=[n.value for n in ProviderName], help="beperk tot provider(s)")
     q.add_argument("--json", action="store_true", help="uitvoer als JSON")
+    q.add_argument("--kies", action="store_true", help="film/serie: toon altijd de keuzelijst, ook als er één duidelijke match is")
+    q.add_argument("--keuze", type=int, help="film/serie: kies nummer N uit de keuzelijst zonder te vragen")
     q.add_argument("--vergelijk", action="store_true", help="afleveringen: zet de providers naast elkaar en markeer verschillen")
     q.add_argument("--zoeken", action="store_true", help="film/serie: alleen de ruwe zoekresultaten per provider, zonder identificatie")
     q.add_argument("--max", type=int, default=10, help="maximaal aantal zoekresultaten per provider")
@@ -190,7 +194,38 @@ def _print_comparison(results: Mapping[ProviderName, LookupResult], out: TextIO)
     print(f"\n{len(rows)} afleveringen vergeleken, {problems} met verschillen.", file=out)
 
 
-def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None, service: MetadataQueryService, out: TextIO) -> int:
+def _pick_from_list(ident, kind, options, args, out: TextIO, ask) -> Candidate | None:
+    """Toon een genummerde keuzelijst en laat de gebruiker kiezen. ``None`` = niets gekozen."""
+    ordered = sorted(options, key=lambda c: (c.year is None, c.year or 0))
+    enriched = ident.candidate_ids(kind, tuple(ordered))
+    print(f"Meerdere kandidaten voor '{args.titel}'" + (f" ({args.jaar})" if args.jaar else "") + ":\n", file=out)
+    print(f"  {'nr':>3}  {'titel':40} {'jaar':>4}  {'imdb':11} {'tmdb':>8} {'tvdb':>8}  bron", file=out)
+    for nr, c in enumerate(enriched, 1):
+        title = c.title if len(c.title) <= 40 else c.title[:37] + "..."
+        print(f"  {nr:>3}  {title:40} {c.year or '?':>4}  {c.ids.imdb or '-':11} {c.ids.tmdb or '-':>8} {c.ids.tvdb or '-':>8}  {c.provider.value}", file=out)
+    print(file=out)
+    if args.keuze is not None:
+        choice = args.keuze
+    elif ask is None:
+        print("Kies met --keuze N (bijv. --keuze 1), of geef een jaar op met --jaar.", file=out)
+        return None
+    else:
+        answer = ask(f"Kies een nummer (1-{len(enriched)}, Enter = stoppen): ").strip()
+        if not answer:
+            print("Niets gekozen.", file=out)
+            return None
+        if not answer.isdigit():
+            print(f"'{answer}' is geen nummer.", file=out)
+            return None
+        choice = int(answer)
+    if not 1 <= choice <= len(enriched):
+        print(f"Nummer {choice} bestaat niet (kies 1-{len(enriched)}).", file=out)
+        return None
+    print(file=out)
+    return enriched[choice - 1]
+
+
+def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None, service: MetadataQueryService, out: TextIO, ask=None) -> int:
     ident = IdentificationService(service)
     if ids is not None:
         final_ids, details = ident.resolve(kind, ids)
@@ -203,6 +238,13 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
         return 0 if any(r.ok for r in details.values()) else 1
 
     result = ident.identify(kind, args.titel, args.jaar)
+    if not args.json and (args.kies or args.keuze is not None or (result.chosen is None and result.options)):
+        options = ident.all_options(result) if (args.kies or args.keuze is not None) else result.options
+        if options:
+            picked = _pick_from_list(ident, kind, options, args, out, ask)
+            if picked is None:
+                return 1
+            result = ident.confirm(kind, picked, args.titel, args.jaar, result.searches)
     if args.json:
         json.dump(_plain(result), out, indent=2, ensure_ascii=False)
         out.write("\n")
@@ -229,7 +271,7 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
     return 0 if result.status is LookupStatus.FOUND else 1
 
 
-def run_query(args: argparse.Namespace, service: MetadataQueryService, out: TextIO) -> int:
+def run_query(args: argparse.Namespace, service: MetadataQueryService, out: TextIO, ask=None) -> int:
     only = [ProviderName(p) for p in args.provider] if args.provider else None
     ids = _ids_from_args(args)
     order = SeasonOrder(args.volgorde)
@@ -244,7 +286,7 @@ def run_query(args: argparse.Namespace, service: MetadataQueryService, out: Text
                 print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
                 return 2
         elif ids is not None or args.titel:
-            return _identify(args, kind, ids, service, out)
+            return _identify(args, kind, ids, service, out, ask)
         else:
             print("Geef een titel of een ID (--imdb/--tmdb/--tvdb) op.", file=sys.stderr)
             return 2
@@ -278,7 +320,13 @@ def run_query(args: argparse.Namespace, service: MetadataQueryService, out: Text
     return 0 if any(r.ok for r in results.values()) else 1
 
 
-def main(argv: list[str] | None = None, *, service: MetadataQueryService | None = None, out: TextIO | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    service: MetadataQueryService | None = None,
+    out: TextIO | None = None,
+    ask: Callable[[str], str] | None = None,
+) -> int:
     from media_tools import __version__
 
     out = out or sys.stdout
@@ -334,4 +382,6 @@ def main(argv: list[str] | None = None, *, service: MetadataQueryService | None 
             print(f"Sleutelbestand: {path}\n", file=out)
             _print_results(results, out, 0)
         return 0 if all(r.ok for r in results.values()) else 1
-    return run_query(args, service, out)
+    if ask is None and sys.stdin.isatty() and out is sys.stdout:
+        ask = input
+    return run_query(args, service, out, ask)
