@@ -11,8 +11,10 @@ Uitgangspunten:
   seizoen alleen in een andere volgorde bestaat, staat dat als notitie in de uitkomst.
 - Komt een seizoennummer meer dan eens voor binnen één volgorde, dan is het seizoen niet
   eenduidig: er wordt geen ID gekozen en de kandidaten worden teruggegeven.
-- TMDb kent alleen de uitzendvolgorde; OMDb kent geen seizoen-ID's en geen specials en
-  wordt alleen gebruikt om te zien of het seizoen bestaat.
+- TMDb en TVMaze kennen alleen de uitzendvolgorde; OMDb kent geen seizoen-ID's en geen
+  specials en wordt alleen gebruikt om te zien of het seizoen bestaat.
+- TVMaze is controle en terugval: een eigen seizoen-ID per seizoen, en het aantal
+  afleveringen wordt vergeleken met TVDB en TMDb. TVMaze kent geen seizoen 0.
 """
 
 from __future__ import annotations
@@ -33,6 +35,12 @@ from media_tools.domain.models import (
 
 SPECIALS = 0
 
+# providers zonder seizoen 0: daar is 'ontbreekt' bij specials geen afwijking
+NO_SPECIALS = {
+    ProviderName.OMDB: "OMDb kent geen specials (seizoen 0)",
+    ProviderName.TVMAZE: "TVMaze kent geen seizoen 0 (specials staan daar binnen de gewone seizoenen)",
+}
+
 
 def season_kind(number: int) -> str:
     """``specials`` voor seizoen 0, anders ``regulier``."""
@@ -51,6 +59,7 @@ class SeasonIdentification:
     ids: dict[ProviderName, int] = field(default_factory=dict)
     records: dict[ProviderName, SeasonRecord] = field(default_factory=dict)
     exists_at: dict[ProviderName, bool | None] = field(default_factory=dict)  # None = onbekend/n.v.t.
+    episode_counts: dict[ProviderName, int] = field(default_factory=dict)
     options: tuple[SeasonRecord, ...] = ()  # bij dubbele seizoennummers: alle kandidaten
     available: tuple[int, ...] = ()  # seizoennummers die wel bekend zijn
     results: dict[ProviderName, LookupResult] = field(default_factory=dict)
@@ -69,7 +78,7 @@ class SeasonRow:
     by_provider: dict[ProviderName, tuple[SeasonRecord, ...]]
 
     def missing_at(self, providers) -> list[ProviderName]:
-        return [p for p in providers if not self.by_provider.get(p)]
+        return [p for p in providers if not self.by_provider.get(p) and not (self.number == SPECIALS and p in NO_SPECIALS)]
 
 
 @dataclass(frozen=True)
@@ -100,7 +109,7 @@ class SeasonService:
     def _results(self, ids: ProviderIds, order: SeasonOrder, cancel) -> dict[ProviderName, LookupResult]:
         results = dict(self._q.seasons(ids, order, None, cancel))
         if order is not SeasonOrder.OFFICIAL:
-            # TMDb/OMDb kennen alleen de uitzendvolgorde; niet meenemen in een vergelijking
+            # TMDb/OMDb/TVMaze kennen alleen de uitzendvolgorde; niet meenemen in een vergelijking
             for provider, result in list(results.items()):
                 if result.status is LookupStatus.UNSUPPORTED:
                     del results[provider]
@@ -120,6 +129,10 @@ class SeasonService:
                 if len(recs) > 1:
                     warnings.append(f"{p.value}: seizoen {row.number} komt {len(recs)} keer voor ({order.value}); niet eenduidig")
         warnings.extend(_year_warnings(rows))
+        for row in rows:
+            counts = {p: recs[0].episode_count for p, recs in row.by_provider.items() if len(recs) == 1 and recs[0].episode_count}
+            if len(set(counts.values())) > 1:
+                warnings.append(f"seizoen {row.number}: aantal afleveringen verschilt ({_counts_text(counts)})")
         if ProviderName.OMDB in grouped:
             notes.append("OMDb geeft alleen het aantal seizoenen (geen seizoen-ID's, geen specials)")
         return SeasonOverview(order, ids, rows, results, tuple(notes), tuple(warnings))
@@ -146,9 +159,9 @@ class SeasonService:
                 continue
             matches = tuple(s for s in result.value if s.number == number)
             available.update(s.number for s in result.value)
-            if provider is ProviderName.OMDB and number == SPECIALS:
+            if provider in NO_SPECIALS and number == SPECIALS:
                 exists[provider] = None
-                notes.append("OMDb kent geen specials (seizoen 0)")
+                notes.append(NO_SPECIALS[provider])
                 continue
             exists[provider] = bool(matches)
             if not matches:
@@ -164,6 +177,17 @@ class SeasonService:
             if matches[0].provider_season_id is not None:
                 found_ids[provider] = matches[0].provider_season_id
 
+        counts = {p: r.episode_count for p, r in records.items() if r.episode_count}
+        if ProviderName.TVDB in records and len(records) > 1:
+            # TVDB geeft het aantal niet bij de seizoenen; tel de afleveringen van dit seizoen
+            eps = self._q.episodes(ids, number, order, [ProviderName.TVDB], cancel).get(ProviderName.TVDB)
+            if eps is not None and eps.ok:
+                counts[ProviderName.TVDB] = len(eps.value)
+        if len(set(counts.values())) > 1:
+            warnings.append(f"aantal afleveringen verschilt: {_counts_text(counts)}")
+        if ProviderName.TVDB in results and ProviderName.TVDB not in found_ids and ProviderName.TVMAZE in found_ids:
+            notes.append("Geen eenduidig TVDB-seizoen-ID; het TVMaze-seizoen-ID is beschikbaar als terugval")
+
         tvdb = results.get(ProviderName.TVDB)
         if tvdb is not None and exists.get(ProviderName.TVDB) is False:
             elsewhere = self._other_orders(ids, number, order, cancel)
@@ -177,15 +201,15 @@ class SeasonService:
         absent = [p for p, e in exists.items() if e is False]
         if present and absent:
             warnings.append(f"seizoen {number} ontbreekt bij {', '.join(p.value for p in absent)}")
-        tv, tm = records.get(ProviderName.TVDB), records.get(ProviderName.TMDB)
-        if tv and tm and tv.year and tm.year and abs(tv.year - tm.year) > 1:
-            warnings.append(f"jaar verschilt: tvdb {tv.year}, tmdb {tm.year}")
+        years = {p: r.year for p, r in records.items() if r.year}
+        if years and max(years.values()) - min(years.values()) > 1:
+            warnings.append("jaar verschilt: " + ", ".join(f"{p.value} {y}" for p, y in years.items()))
 
         status = LookupStatus.FOUND if present else _failure_status(results)
         if not present and available:
             notes.append(f"Bekende seizoenen: {', '.join(str(n) for n in sorted(available))}")
         return SeasonIdentification(
-            number, kind, order, ids, status, found_ids, records, exists, options,
+            number, kind, order, ids, status, found_ids, records, exists, counts, options,
             tuple(sorted(available)), results, tuple(notes), tuple(warnings),
         )
 
@@ -200,6 +224,11 @@ class SeasonService:
         return found
 
 
+def _counts_text(counts: Mapping[ProviderName, int]) -> str:
+    order = [ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE, ProviderName.OMDB]
+    return ", ".join(f"{p.value} {counts[p]}" for p in order if p in counts)
+
+
 def _failure_status(results: Mapping[ProviderName, LookupResult]) -> LookupStatus:
     if any(r.ok for r in results.values()):
         return LookupStatus.NOT_FOUND
@@ -211,7 +240,6 @@ def _failure_status(results: Mapping[ProviderName, LookupResult]) -> LookupStatu
 
 def _year_warnings(rows: tuple[SeasonRow, ...]):
     for row in rows:
-        tv = row.by_provider.get(ProviderName.TVDB, ())
-        tm = row.by_provider.get(ProviderName.TMDB, ())
-        if len(tv) == 1 and len(tm) == 1 and tv[0].year and tm[0].year and abs(tv[0].year - tm[0].year) > 1:
-            yield f"seizoen {row.number}: jaar verschilt (tvdb {tv[0].year}, tmdb {tm[0].year})"
+        years = {p: recs[0].year for p, recs in row.by_provider.items() if len(recs) == 1 and recs[0].year}
+        if years and max(years.values()) - min(years.values()) > 1:
+            yield f"seizoen {row.number}: jaar verschilt (" + ", ".join(f"{p.value} {y}" for p, y in years.items()) + ")"

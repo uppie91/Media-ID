@@ -15,6 +15,7 @@ Voorbeelden::
     media-id query serie "Doctor Who" --jaar 2005 --seizoen 0      (seizoen-ID's; 0 = specials)
     media-id query serie "Doctor Who" --jaar 2005 --seizoenen      (alle seizoenen naast elkaar)
     media-id query serie --imdb tt0436992 --seizoen 3
+    media-id query serie --tvmaze 210 --seizoenen
     media-id query seizoenen --tvdb 81189 --volgorde dvd
     media-id query afleveringen --imdb tt0903747 --seizoen 1
 """
@@ -33,7 +34,7 @@ from typing import Any, TextIO
 from media_tools.application.services.comparison import compare_episodes, compare_seasons
 from media_tools.application.services.identification_service import IdentificationService, matches_title
 from media_tools.application.services.metadata_query_service import MetadataQueryService
-from media_tools.application.services.season_service import SeasonIdentification, SeasonOverview, SeasonService
+from media_tools.application.services.season_service import NO_SPECIALS, SeasonIdentification, SeasonOverview, SeasonService
 from media_tools.domain.models import (
     Candidate,
     EpisodeRecord,
@@ -71,7 +72,7 @@ STATUS_LABEL = {
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="media-id", description="Media-ID: metadata opvragen bij TMDb, OMDb en TVDB.")
+    p = argparse.ArgumentParser(prog="media-id", description="Media-ID: metadata opvragen bij TMDb, OMDb, TVDB en TVMaze.")
     p.add_argument("--version", action="store_true", help="toon versie")
     p.add_argument("-v", "--verbose", action="store_true", help="toon HTTP-logregels (zonder sleutels)")
     sub = p.add_subparsers(dest="cmd")
@@ -94,6 +95,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--imdb")
     q.add_argument("--tmdb", type=int)
     q.add_argument("--tvdb", type=int)
+    q.add_argument("--tvmaze", type=int)
     q.add_argument("--seizoen", type=int, help="serie: toon de ID's van dit seizoen (0 = specials); afleveringen: welk seizoen")
     q.add_argument("--seizoenen", action="store_true", help="serie: toon alle seizoenen met hun ID's per provider")
     q.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value)
@@ -121,7 +123,8 @@ def _plain(value: Any) -> Any:
 
 
 def _ids_text(ids: ProviderIds) -> str:
-    parts = [f"imdb={ids.imdb}" if ids.imdb else "", f"tmdb={ids.tmdb}" if ids.tmdb else "", f"tvdb={ids.tvdb}" if ids.tvdb else ""]
+    parts = [f"imdb={ids.imdb}" if ids.imdb else "", f"tmdb={ids.tmdb}" if ids.tmdb else "", f"tvdb={ids.tvdb}" if ids.tvdb else "",
+             f"tvmaze={ids.tvmaze}" if ids.tvmaze else ""]
     return " ".join(p for p in parts if p)
 
 
@@ -176,7 +179,7 @@ def _print_results(results: Mapping[ProviderName, LookupResult], out: TextIO, li
 def _ids_from_args(args: argparse.Namespace) -> ProviderIds | None:
     if args.imdb is not None and normalize_imdb_id(args.imdb) is None:
         raise SystemExit(f"Ongeldig IMDb-ID: {args.imdb} (verwacht zoiets als tt0133093)")
-    ids = ProviderIds(imdb=normalize_imdb_id(args.imdb), tmdb=args.tmdb, tvdb=args.tvdb)
+    ids = ProviderIds(imdb=normalize_imdb_id(args.imdb), tmdb=args.tmdb, tvdb=args.tvdb, tvmaze=args.tvmaze)
     return None if ids.is_empty() else ids
 
 
@@ -357,7 +360,7 @@ def _season_query(args, ids, service: MetadataQueryService, out: TextIO, ask, or
 
 
 # TVDB is primair voor de seizoensstructuur en staat daarom bovenaan
-SEASON_PROVIDER_ORDER = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.OMDB)
+SEASON_PROVIDER_ORDER = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE, ProviderName.OMDB)
 
 
 def _season_label(number: int, kind: str) -> str:
@@ -374,12 +377,15 @@ def _print_season(label: str, result: SeasonIdentification, out: TextIO) -> None
         lookup = result.results[provider]
         name = f"[{provider.value.upper()}]"
         record = result.records.get(provider)
+        if record is None and lookup.ok and result.number == 0 and provider in NO_SPECIALS and provider is not ProviderName.OMDB:
+            print(f"{name:8} n.v.t. (geen seizoen 0)", file=out)
+            continue
         if provider is ProviderName.OMDB:
             exists = result.exists_at.get(provider)
             text = {True: "seizoen bestaat (OMDb heeft geen seizoen-ID's)", False: "seizoen niet gevonden", None: None}[exists]
             if text is None:
                 text = "n.v.t. (geen specials)" if result.number == 0 and lookup.ok else STATUS_LABEL.get(lookup.status.value, lookup.status.value) + (f": {lookup.message}" if lookup.message else "")
-            print(f"{name:7} {text}", file=out)
+            print(f"{name:8} {text}", file=out)
             continue
         if record is not None:
             extra = [f"seizoen-id {record.provider_season_id}" if record.provider_season_id else "geen seizoen-id"]
@@ -387,17 +393,18 @@ def _print_season(label: str, result: SeasonIdentification, out: TextIO) -> None
                 extra.append(record.name)
             if record.year:
                 extra.append(str(record.year))
-            if record.episode_count:
-                extra.append(f"{record.episode_count} afl.")
-            print(f"{name:7} {'  '.join(extra)}", file=out)
+            count = result.episode_counts.get(provider) or record.episode_count
+            if count:
+                extra.append(f"{count} afl.")
+            print(f"{name:8} {'  '.join(extra)}", file=out)
         elif lookup.ok:
             dup = [o for o in result.options if o.provider is provider]
             if dup:
-                print(f"{name:7} niet eenduidig: " + ", ".join(f"id {o.provider_season_id}" for o in dup), file=out)
+                print(f"{name:8} niet eenduidig: " + ", ".join(f"id {o.provider_season_id}" for o in dup), file=out)
             else:
-                print(f"{name:7} seizoen niet gevonden", file=out)
+                print(f"{name:8} seizoen niet gevonden", file=out)
         else:
-            print(f"{name:7} {STATUS_LABEL.get(lookup.status.value, lookup.status.value)}" + (f": {lookup.message}" if lookup.message else ""), file=out)
+            print(f"{name:8} {STATUS_LABEL.get(lookup.status.value, lookup.status.value)}" + (f": {lookup.message}" if lookup.message else ""), file=out)
     if result.notes or result.warnings:
         print(file=out)
     for note in result.notes:
@@ -418,27 +425,28 @@ def _print_overview(label: str, overview: SeasonOverview, out: TextIO) -> None:
         return
     usable = overview.usable
     show_omdb = ProviderName.OMDB in usable
-    header = f"  {'nr':>3}  {'soort':9} {'tvdb-id':>9} {'tmdb-id':>9}  {'jaar':>4} {'afl.':>4}" + ("  omdb  " if show_omdb else "") + "  naam"
+    header = f"  {'nr':>3}  {'soort':9} {'tvdb-id':>9} {'tmdb-id':>9} {'tvmaze-id':>9}  {'jaar':>4} {'afl.':>4}" + ("  omdb  " if show_omdb else "") + "  naam"
     print(header, file=out)
     for row in overview.rows:
         tv = row.by_provider.get(ProviderName.TVDB, ())
         tm = row.by_provider.get(ProviderName.TMDB, ())
         tv_id = "?" if len(tv) > 1 else (str(tv[0].provider_season_id) if tv and tv[0].provider_season_id else "-")
         tm_id = str(tm[0].provider_season_id) if tm and tm[0].provider_season_id else "-"
-        year = (tm[0].year if tm and tm[0].year else None) or (tv[0].year if len(tv) == 1 else None)
-        count = tm[0].episode_count if tm and tm[0].episode_count else None
+        mz = row.by_provider.get(ProviderName.TVMAZE, ())
+        mz_id = "?" if len(mz) > 1 else (str(mz[0].provider_season_id) if mz and mz[0].provider_season_id else ("n.v.t." if row.number == 0 and ProviderName.TVMAZE in usable else "-"))
+        year = (tm[0].year if tm and tm[0].year else None) or (tv[0].year if len(tv) == 1 else None) or (mz[0].year if len(mz) == 1 else None)
+        count = (tm[0].episode_count if tm and tm[0].episode_count else None) or (mz[0].episode_count if len(mz) == 1 else None)
         name = (tm[0].name if tm and tm[0].name else None) or (tv[0].name if len(tv) == 1 and tv[0].name else "")
         omdb = ""
         if show_omdb:
             omdb = "  " + ("n.v.t." if row.number == 0 else ("ja" if row.by_provider.get(ProviderName.OMDB) else "-")).ljust(6)
-        expected = [p for p in usable if not (p is ProviderName.OMDB and row.number == 0)]
-        mark = "!" if row.missing_at(expected) or len(tv) > 1 else " "
-        print(f"{mark} {row.number:>3}  {row.kind:9} {tv_id:>9} {tm_id:>9}  {year or '-':>4} {count or '-':>4}{omdb}  {name}", file=out)
+        mark = "!" if row.missing_at(usable) or len(tv) > 1 or len(mz) > 1 else " "
+        print(f"{mark} {row.number:>3}  {row.kind:9} {tv_id:>9} {tm_id:>9} {mz_id:>9}  {year or '-':>4} {count or '-':>4}{omdb}  {name}", file=out)
     regular = sum(1 for r in overview.rows if r.number != 0)
     specials = any(r.number == 0 for r in overview.rows)
     print(f"\n{regular} reguliere {'seizoen' if regular == 1 else 'seizoenen'}" + (" + specials (seizoen 0)" if specials else ", geen specials"), file=out)
     for row in overview.rows:
-        missing = row.missing_at([p for p in usable if not (p is ProviderName.OMDB and row.number == 0)])
+        missing = row.missing_at(usable)
         if missing:
             print(f"  ! seizoen {row.number} ontbreekt bij {', '.join(p.value for p in missing)}", file=out)
     for note in overview.notes:
