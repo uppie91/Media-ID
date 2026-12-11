@@ -27,7 +27,7 @@ python -m pytest
 ## Metadata opvragen vanaf de commandline
 
 ```bash
-media-id config init          # maakt een leeg sleutelbestand aan (overschrijft nooit)
+media-id config init          # maakt lege secrets.json en config.json aan (overschrijft nooit)
 media-id config pad           # waar staat het sleutelbestand?
 media-id config toon          # welke sleutels zijn ingevuld (zonder waarden)
 media-id status               # werkt de sleutel per provider?
@@ -91,6 +91,34 @@ beantwoorden). Met `--json` krijg je dezelfde gegevens als JSON, met `-v` de HTT
 | OMDb | IMDb-ID, IMDb-rating/stemmen, afleveringen per seizoen | alleen `official`, geen specials |
 | TVDB | series zoeken/details, seizoenen en afleveringen | `official`, `dvd`, `absolute` |
 | TVMaze | controle/terugval: serie op IMDb/TVDB-ID, seizoen-ID's, afleveringen. Geen sleutel nodig; max. 20 verzoeken per 10 s | alleen `official`, geen seizoen 0 |
+
+## Mediamappen scannen
+
+Paden staan in `config.json` in de applicatiemap (naast `secrets.json`, ook in `.gitignore`). In JSON moet elke backslash dubbel:
+
+```json
+{
+  "media": {
+    "films":  ["\\\\RASNAS\\Films-on-RasNas12"],
+    "3d":     ["\\\\RASNAS\\3D-on-RasNas12"],
+    "series": ["\\\\RASNAS\\TVShows-on-RasNas12"]
+  }
+}
+```
+
+```
+media-id config toon                       # controleer de paden
+media-id scan films --max 20               # eerste 20 filmmappen
+media-id scan films --csv films.csv        # alles, ook als CSV (puntkomma's, opent in Excel)
+media-id scan 3d --pad "D:\Test\3D"       # ander pad zonder config.json
+```
+
+Het scannen is **alleen-lezen**: alleen mapnamen worden gelezen, er wordt niets hernoemd of geschreven. Uit elke
+mapnaam komen titel en jaar (ID's als `{imdb-tt…}` of `[tmdbid-…]` in de naam worden alleen gebruikt om mee te
+vergelijken), daarna wordt gezocht zoals bij `media-id query film`. Mappen zonder jaartal met daaronder mappen mét
+jaartal (bijv. `A-D\Avatar (2009)`) gelden als groeperingsmap. Status per map: `OK`, `LET OP` (afwijkend jaar,
+waarschuwing of geen jaartal), `KEUZE` (meerdere kandidaten), `NIET GEVONDEN`, `WIJKT AF` (ID in mapnaam klopt
+niet) of `FOUT` (map onleesbaar of provider onbereikbaar).
 
 ## API-sleutels
 
