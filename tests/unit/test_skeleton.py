@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import media_tools
-from media_tools.main import main
+from media_tools.cli import main
 
 PAKKET = Path(media_tools.__file__).parent
 LAGEN = ["domain", "application", "infrastructure", "ui"]

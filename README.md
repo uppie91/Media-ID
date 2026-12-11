@@ -24,8 +24,34 @@ python -m pip install -e .
 python -m pytest
 ```
 
+## Metadata opvragen vanaf de commandline
+
+```bash
+media-id config init          # maakt een leeg sleutelbestand aan (overschrijft nooit)
+media-id config pad           # waar staat het sleutelbestand?
+media-id config toon          # welke sleutels zijn ingevuld (zonder waarden)
+media-id status               # werkt de sleutel per provider?
+
+media-id query film "The Matrix" --jaar 1999
+media-id query film --imdb tt0133093
+media-id query serie "Breaking Bad"
+media-id query serie --imdb tt0903747
+media-id query seizoenen --tvdb 81189 --volgorde dvd
+media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
+```
+
+Elke provider geeft een eigen, expliciete uitkomst: `OK`, `niet gevonden`, `geen sleutel`, `sleutel geweigerd`,
+`limiet bereikt`, `onbereikbaar`, `ongeldige invoer`, `onverwacht antwoord` of `n.v.t.` (provider kan deze vraag niet
+beantwoorden). Met `--json` krijg je dezelfde gegevens als JSON, met `-v` de HTTP-logregels (zonder sleutels).
+
+| Provider | Gebruikt voor | Seizoensvolgorden |
+|---|---|---|
+| TMDb | films en series zoeken/details, seizoenen, afleveringen | alleen `official` |
+| OMDb | IMDb-ID, IMDb-rating/stemmen, afleveringen per seizoen | alleen `official`, geen specials |
+| TVDB | series zoeken/details, seizoenen en afleveringen | `official`, `dvd`, `absolute` |
+
 ## API-sleutels
 
-Sleutels staan nooit in deze repository. De app leest ze uit `%APPDATA%\Media-ID\secrets.json` (buiten de repo);
+Sleutels staan nooit in deze repository. De app leest ze uit `secrets.json` in de applicatiemap (bijv. `D:\PyProjects\Media-ID`, aan te maken met `media-id config init`). Dat bestand staat in `.gitignore` en wordt dus nooit gecommit;
 omgevingsvariabelen uit `.env.example` gaan daarvoor. Afwijking van spec §3.7/§3.12: op verzoek van de eigenaar
 een lokaal configbestand in plaats van `keyring`.

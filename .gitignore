@@ -19,6 +19,7 @@ htmlcov/
 .env.*
 !.env.example
 config.json
+secrets.json
 secrets*.json
 API-s.txt
 

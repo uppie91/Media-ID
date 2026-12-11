@@ -1,0 +1,12 @@
+{"status": "success", "data": {
+  "id": 81189, "name": "Breaking Bad", "year": "2008", "firstAired": "2008-01-20", "overview": "Een scheikundeleraar.",
+  "genres": [{"id": 1, "name": "Drama"}],
+  "remoteIds": [{"id": "tt0903747", "type": 2, "sourceName": "IMDB"}],
+  "seasons": [
+    {"id": 30272, "number": 0, "type": {"id": 1, "name": "Aired Order", "type": "official"}},
+    {"id": 30273, "number": 1, "type": {"id": 1, "name": "Aired Order", "type": "official"}},
+    {"id": 30274, "number": 2, "type": {"id": 1, "name": "Aired Order", "type": "official"}},
+    {"id": 50001, "number": 1, "type": {"id": 2, "name": "DVD Order", "type": "dvd"}},
+    {"id": 50002, "number": 1, "type": {"id": 2, "name": "DVD Order", "type": "dvd"}},
+    {"id": 60001, "number": 1, "type": {"id": 3, "name": "Absolute Order", "type": "absolute"}}
+  ]}}
