@@ -187,7 +187,9 @@ class IdentificationService:
                 chosen = choice.chosen
                 notes.append(f"Gekozen bij {provider.value}: {choice.reason}")
                 break
-            if not options:
+            if choice.ambiguous or not options:
+                # bij echte twijfel tonen we de kandidaten van déze bron, ook als een
+                # eerdere bron al (niet-passende) kandidaten opleverde
                 options = choice.options
                 notes.append(f"{provider.value}: {choice.reason}")
             if choice.ambiguous:

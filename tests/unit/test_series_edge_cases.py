@@ -244,3 +244,17 @@ def test_geen_titel_bij_tmdb_dan_mag_tvdb_kiezen():
     result = IdentificationService(fast_service(KEYS, t)).identify(MediaKind.SERIES, "Dune", 2000)
     assert result.chosen is not None and result.chosen.provider is TVDB
     assert result.ids.tmdb == 19566 and result.ids.imdb == "tt0142032"
+
+
+def test_twijfel_bij_latere_bron_toont_kandidaten_van_die_bron():
+    """TMDb kent de titel niet (andere naam), TVDB kent er twee: de lijst moet van TVDB komen."""
+    t = (FakeTransport()
+         .add("GET", "/3/search/tv", resp(200, {"results": [{"id": 1, "name": "Iets heel anders", "first_air_date": "2001-01-01"}]}))
+         .add("POST", "/v4/login", resp(200, fixture("tvdb/login.json")))
+         .add("GET", "/v4/search", resp(200, {"data": [
+             {"tvdb_id": "11", "name": "Zelfde Naam", "year": "1990"},
+             {"tvdb_id": "22", "name": "Zelfde Naam", "year": "2010"}]}))
+         .add("GET", "/", resp(200, fixture("omdb/not_found.json"))))
+    result = IdentificationService(fast_service(KEYS, t)).identify(MediaKind.SERIES, "Zelfde Naam")
+    assert result.chosen is None
+    assert {c.ids.tvdb for c in result.options} == {11, 22}
