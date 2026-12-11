@@ -145,8 +145,8 @@ def _print_results(results: Mapping[ProviderName, LookupResult], out: TextIO, li
     for name, result in results.items():
         label = STATUS_LABEL.get(result.status.value, result.status.value)
         header = f"[{name.value.upper()}] {label}"
-        if result.attempts > 1:
-            header += f" (na {result.attempts} pogingen)"
+        if result.retries:
+            header += f" (na {result.retries} herhaalde {'poging' if result.retries == 1 else 'pogingen'})"
         if result.message and not result.ok:
             header += f": {result.message}"
         print(header, file=out)

@@ -43,7 +43,8 @@ class ProviderFailure(Exception):
 
 class _AttemptCounter:
     def __init__(self) -> None:
-        self.count = 0
+        self.count = 0  # HTTP-verzoeken
+        self.retries = 0  # herhalingen na tijdelijke fouten
 
 
 def guarded(method: F) -> F:
@@ -61,9 +62,9 @@ def guarded(method: F) -> F:
         try:
             result = method(self, *args, **kwargs)
         except ProviderFailure as exc:
-            return LookupResult(self.name, exc.status, message=exc.message, attempts=counter.count)
+            return LookupResult(self.name, exc.status, message=exc.message, attempts=counter.count, retries=counter.retries)
         except RequestCancelled:
-            return LookupResult(self.name, LookupStatus.CANCELLED, message="Geannuleerd", attempts=counter.count)
+            return LookupResult(self.name, LookupStatus.CANCELLED, message="Geannuleerd", attempts=counter.count, retries=counter.retries)
         except (KeyError, TypeError, ValueError, AttributeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             log.warning("%s: onverwacht antwoord in %s: %s", self.name.value, method.__name__, type(exc).__name__)
             return LookupResult(
@@ -71,11 +72,12 @@ def guarded(method: F) -> F:
                 LookupStatus.INVALID_RESPONSE,
                 message=f"Onverwacht antwoord van {self.name.value} ({type(exc).__name__})",
                 attempts=counter.count,
+                retries=counter.retries,
             )
         finally:
             self._local.counter = None
         if result.attempts == 0 and counter.count:
-            result = LookupResult(result.provider, result.status, result.value, result.message, counter.count)
+            result = LookupResult(result.provider, result.status, result.value, result.message, counter.count, counter.retries)
         return result
 
     return wrapper  # type: ignore[return-value]
@@ -113,6 +115,7 @@ class BaseProvider:
         counter = getattr(self._local, "counter", None)
         if counter is not None:
             counter.count += attempts
+            counter.retries += max(0, attempts - 1)
 
     def _get_json(
         self,

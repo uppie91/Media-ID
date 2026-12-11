@@ -101,3 +101,15 @@ def test_cli_config_init_en_toon(tmp_path, monkeypatch):
 def test_versie():
     out = io.StringIO()
     assert main(["--version"], out=out) == 0 and "Media-ID" in out.getvalue()
+
+
+def test_cli_meldt_alleen_echte_herhalingen():
+    from media_tools.cli import _print_results
+    from media_tools.domain.models import LookupResult
+
+    out = io.StringIO()
+    _print_results({ProviderName.TMDB: LookupResult(ProviderName.TMDB, LookupStatus.FOUND, value="x", attempts=2, retries=0)}, out, 10)
+    assert "poging" not in out.getvalue()
+    out = io.StringIO()
+    _print_results({ProviderName.TMDB: LookupResult(ProviderName.TMDB, LookupStatus.FOUND, value="x", attempts=2, retries=1)}, out, 10)
+    assert "(na 1 herhaalde poging)" in out.getvalue()
