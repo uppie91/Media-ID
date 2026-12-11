@@ -41,11 +41,20 @@ media-id query film "Dune" --alles                 # keuzelijst met álle vervol
 media-id query serie "Doctor Who" --keuze 2        # kies zonder te vragen
 media-id query serie "Sherlock" --kies             # toon de keuzelijst altijd, ook bij één duidelijke match
 media-id query serie --imdb tt0903747
+media-id query serie "Doctor Who" --jaar 2005 --seizoen 3     # seizoen-ID's per provider
+media-id query serie "Doctor Who" --jaar 2005 --seizoen 0     # seizoen 0 = specials
+media-id query serie "Doctor Who" --jaar 2005 --seizoenen     # alle seizoenen naast elkaar
 media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
 media-id query afleveringen --imdb tt0303461 --seizoen 1 --vergelijk   # providers naast elkaar, verschillen gemarkeerd
 media-id controle series                                                # vaste lijst lastige series tegen de echte API's
 ```
+
+Seizoenen: seizoen 0 is altijd *specials*, de rest zijn reguliere seizoenen. TVDB (primair) en TMDb
+geven elk een eigen seizoen-ID; OMDb kent geen seizoen-ID's en geen specials en laat alleen zien of het
+seizoen bestaat. Met `--volgorde dvd|absolute` wordt alleen TVDB gebruikt. Bestaat een seizoen niet in
+de gevraagde volgorde maar wel in een andere, dan wordt dat gemeld en niet stilzwijgend overgenomen.
+Komt een seizoennummer twee keer voor, dan wordt er geen ID gekozen en zie je beide kandidaten.
 
 Bij `query film` en `query serie` op titel kiest Media-ID eerst één kandidaat, maar alleen bij een duidelijke titel- en
 jaarmatch (anders krijg je de kandidaten te zien). Daarna haalt hij de details op bij die provider, en vraagt hij de
