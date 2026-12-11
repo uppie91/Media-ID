@@ -105,9 +105,13 @@ class StubIdent:
         self.result = result
         self.calls = []
 
-    def identify(self, kind, title, year, cancel=None):
+    def identify(self, kind, title, year, cancel=None, min_year=None):
         self.calls.append((kind, title, year))
+        self.min_year = min_year
         return self.result(title, year) if callable(self.result) else self.result
+
+    def identify_by_spelling(self, kind, title, year, cancel=None, min_year=None):
+        return None
 
 
 def ident_result(title="The Matrix", year=1999, ids=ProviderIds(imdb="tt0133093", tmdb=603), options=(), warnings=(), searches=None):
@@ -144,6 +148,8 @@ def test_keuze_niet_gevonden_en_fout():
            Candidate(ProviderName.TMDB, MediaKind.MOVIE, "Dune", 2021, ProviderIds(tmdb=2)))
     r = identify_folder(StubIdent(ident_result(title=None, options=two)), folder("Dune"))
     assert r.status is ScanStatus.CHOICE and r.remark.startswith("2 kandidaten")
+    one = identify_folder(StubIdent(ident_result(title=None, options=two[:1])), folder("Dune"))
+    assert one.remark.startswith("1 kandidaat;")
     assert identify_folder(StubIdent(ident_result(title=None)), folder("Onbekend (2001)")).status is ScanStatus.NOT_FOUND
     down = {ProviderName.TMDB: LookupResult(ProviderName.TMDB, LookupStatus.UNAVAILABLE)}
     r = identify_folder(StubIdent(ident_result(title=None, searches=down)), folder("Up (2009)"))
@@ -219,3 +225,98 @@ def test_cli_config_init_maakt_beide_bestanden(cli_env):
     assert code == 0 and (cli_env / "config.json").exists() and (cli_env / "secrets.json").exists()
     code, out = run(["config", "toon"], FakeTransport())
     assert "Mediapaden" in out and "films" in out
+
+
+# --- verbeteringen na de eerste echte scan (3D-map) ---------------------------------
+
+from media_tools.application.services.identification_service import IdentificationService
+from media_tools.domain.titles import titles_match
+from media_tools.infrastructure.http import HttpRequest
+from tests.fakes import resp
+
+TMDB_ONLY = Credentials(tmdb_token="t")
+
+
+def tmdb_transport(by_query):
+    """TMDb-zoekresultaten per zoekterm; details geven dezelfde titel terug."""
+    everything = {r["id"]: r for rs in by_query.values() for r in rs}
+
+    def search(request: HttpRequest):
+        return resp(200, {"results": by_query.get(request.params.get("query"), [])})
+
+    def detail(request: HttpRequest):
+        hit = everything[int(request.url.rsplit("/", 1)[1])]
+        return resp(200, {"id": hit["id"], "title": hit["title"], "release_date": hit["release_date"], "imdb_id": None})
+
+    t = FakeTransport().add("GET", "/3/search/movie", search)
+    for tmdb in everything:
+        t.add("GET", f"/3/movie/{tmdb}", detail)
+    return t
+
+
+def scan_one(name, by_query, three_d=False):
+    ident = IdentificationService(fast_service(TMDB_ONLY, tmdb_transport(by_query)))
+    return identify_folder(ident, folder(name), three_d=three_d)
+
+
+def test_episode_aanduiding_telt_niet_mee_in_de_titel():
+    assert titles_match("Star Wars: The Force Awakens", "Star Wars Episode VII - The Force Awakens")
+    assert titles_match("Star Wars: Episode I - The Phantom Menace", "Star Wars The Phantom Menace")
+    assert not titles_match("Star Wars: The Last Jedi", "Star Wars Episode VII - The Force Awakens")
+
+
+def test_star_wars_episode_wordt_gevonden():
+    r = scan_one("Star Wars Episode VII - The Force Awakens 3D",
+                 {"Star Wars Episode VII - The Force Awakens": [{"id": 140607, "title": "Star Wars: The Force Awakens", "release_date": "2015-12-15"}]})
+    assert r.title == "Star Wars: The Force Awakens" and r.year == 2015 and r.ids.tmdb == 140607
+    assert r.status is ScanStatus.CHECK  # alleen omdat het jaartal in de mapnaam ontbreekt
+
+
+HOBBIT = [
+    {"id": 1362, "title": "The Hobbit", "release_date": "1977-11-27"},
+    {"id": 49051, "title": "The Hobbit: An Unexpected Journey", "release_date": "2012-12-12"},
+    {"id": 57158, "title": "The Hobbit: The Desolation of Smaug", "release_date": "2013-12-11"},
+    {"id": 122917, "title": "The Hobbit: The Battle of the Five Armies", "release_date": "2014-12-10"},
+]
+
+
+def test_3d_zonder_jaartal_kiest_niet_de_oude_tekenfilm():
+    r = scan_one("The Hobbit 3D", {"The Hobbit": HOBBIT})
+    assert r.status is ScanStatus.CHOICE and r.title is None
+    assert {c.ids.tmdb for c in r.identification.options} == {49051, 57158, 122917}
+
+
+def test_zonder_3d_blijft_de_gewone_keuze():
+    r = scan_one("The Hobbit", {"The Hobbit": HOBBIT})
+    assert r.ids.tmdb == 1362
+
+
+def test_3d_valt_terug_op_oude_film_als_er_geen_recente_past():
+    r = scan_one("Dial M for Murder 3D", {"Dial M for Murder": [{"id": 521, "title": "Dial M for Murder", "release_date": "1954-05-29"},
+                                                                 {"id": 9, "title": "Iets anders", "release_date": "2015-01-01"}]})
+    assert r.ids.tmdb == 521
+
+
+def test_3d_map_zonder_3d_in_de_naam_gebruikt_ook_de_jaargrens():
+    assert scan_one("The Hobbit", {"The Hobbit": HOBBIT}, three_d=True).status is ScanStatus.CHOICE
+
+
+HOTEL = [
+    {"id": 76492, "title": "Hotel Transylvania", "release_date": "2012-09-20"},
+    {"id": 159824, "title": "Hotel Transylvania 2", "release_date": "2015-09-21"},
+    {"id": 400155, "title": "Hotel Transylvania 3: Summer Vacation", "release_date": "2018-06-28"},
+    {"id": 11, "title": "Grand Budapest Hotel", "release_date": "2014-02-26"},
+]
+
+
+def test_spellingsvariant_wordt_gevonden_met_let_op():
+    r = scan_one("Hotel Transsylvania", {"Hotel": HOTEL})
+    assert r.ids.tmdb == 76492 and r.status is ScanStatus.CHECK
+    assert "spelling wijkt af" in r.remark
+
+
+def test_spellingsvariant_niet_bij_twijfel_of_ander_jaar():
+    assert scan_one("Hotel Transsylvania (2015)", {"Hotel": HOTEL}).status is ScanStatus.NOT_FOUND
+    twins = HOTEL + [{"id": 99, "title": "Hotel Transylvania", "release_date": "2030-01-01"}]
+    assert scan_one("Hotel Transsylvania", {"Hotel": twins}).status is ScanStatus.NOT_FOUND
+    assert scan_one("Hotel Transsylvanie", {"Hotel": [{"id": 5, "title": "Hotel California", "release_date": "2000-01-01"}]}).status is ScanStatus.NOT_FOUND
