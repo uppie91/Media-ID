@@ -136,6 +136,7 @@ class EpisodeRecord:
     provider_episode_id: int | None = None
     imdb: str | None = None
     rating: float | None = None
+    language: str | None = None  # taal van ``title`` (ISO 639-1), als de provider die opgeeft
 
 
 @dataclass(frozen=True)

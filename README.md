@@ -44,6 +44,8 @@ media-id query serie --imdb tt0903747
 media-id query serie "Doctor Who" --jaar 2005 --seizoen 3     # seizoen-ID's per provider
 media-id query serie "Doctor Who" --jaar 2005 --seizoen 0     # seizoen 0 = specials
 media-id query serie "Doctor Who" --jaar 2005 --seizoenen     # alle seizoenen naast elkaar
+media-id query serie "Doctor Who" --jaar 2005 --afleveringen              # seizoenenlijst met volgnummers, dan kiezen
+media-id query serie "Doctor Who" --jaar 2005 --afleveringen --seizoen 1  # direct de afleveringen van seizoen 1
 media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb
 media-id query afleveringen --imdb tt0303461 --seizoen 1 --vergelijk   # providers naast elkaar, verschillen gemarkeerd
@@ -57,6 +59,12 @@ daar binnen de gewone seizoenen); OMDb kent geen seizoen-ID's en geen specials e
 seizoen bestaat. Met `--volgorde dvd|absolute` wordt alleen TVDB gebruikt. Bestaat een seizoen niet in
 de gevraagde volgorde maar wel in een andere, dan wordt dat gemeld en niet stilzwijgend overgenomen.
 Komt een seizoennummer twee keer voor, dan wordt er geen ID gekozen en zie je beide kandidaten.
+
+Afleveringen (`--afleveringen`): per aflevering het nummer, de titel in de originele taal van de serie
+(van TVDB, anders TMDb in de originele taal; TVMaze en OMDb alleen als terugval, de kolom `bron` zegt
+waar de titel vandaan komt), de uitzenddatum en de afleverings-ID's van TVDB, TMDb, TVMaze en IMDb (via
+OMDb). Het jaar van het seizoen staat bovenaan. Een aflevering die bij een provider ontbreekt of een
+uitzenddatum die meer dan een dag afwijkt, krijgt een `!`.
 
 Bij `query film` en `query serie` op titel kiest Media-ID eerst één kandidaat, maar alleen bij een duidelijke titel- en
 jaarmatch (anders krijg je de kandidaten te zien). Daarna haalt hij de details op bij die provider, en vraagt hij de
