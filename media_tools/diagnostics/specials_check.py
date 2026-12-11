@@ -80,8 +80,9 @@ RUNTIME_TOLERANCE = 15  # minuten
 def _assign(tvdb: tuple[EpisodeRecord, ...], others: tuple[EpisodeRecord, ...]) -> dict[int, EpisodeRecord]:
     """Koppel specials van een andere bron aan TVDB-afleveringen (sleutel: TVDB-nummer).
 
-    Eerst op datum (±1 dag) én titel. Zonder titelmatch: als er die dag maar één TVDB-special
-    is, die; anders de TVDB-special met de dichtstbijzijnde lengte (max. 15 min verschil),
+    Eerst op datum (±1 dag) én titel. Zonder titelmatch: als er binnen ±1 dag maar één
+    TVDB-special is, die; anders de TVDB-special met de dichtstbijzijnde lengte (max. 15 min
+    verschil; een lengte van 0 of leeg betekent 'onbekend' en telt niet mee),
     zodat bijv. 'The End of Time, Part One' (60 min) niet aan een minisode van 3 min hangt.
     """
     result: dict[int, tuple[EpisodeRecord, bool]] = {}
@@ -95,6 +96,7 @@ def _assign(tvdb: tuple[EpisodeRecord, ...], others: tuple[EpisodeRecord, ...]) 
         elif len(near) == 1:
             best, by_title = near[0], False
         else:
+            # bewust truthy: lengte 0 is bij deze bronnen "onbekend", geen echte lengte
             timed = [e for e in near if e.runtime_minutes and o.runtime_minutes]
             if not timed:
                 continue
