@@ -1,5 +1,5 @@
 {
-  "uitleg": "Echte specials (seizoen 0) per serie, volgens de officiële bronnen. Al het andere in seizoen 0 is een extra (making-of, minisode, prequel, documentaire, ...). Nummer = S00Exx zoals in de bestandsnamen (TVDB hernummert soms, matchen gaat daarom op het ID), tvdb = TVDB-afleverings-ID.",
+  "uitleg": "Echte specials (seizoen 0) per serie, volgens de officiële bronnen. Al het andere in seizoen 0 is een extra (making-of, minisode, prequel, documentaire, ...). Nummer = actuele TVDB-nummering S00Exx (11-12-2026; TVDB hernummert soms, matchen gaat daarom op het ID), tvdb = TVDB-afleverings-ID.",
   "cases": [
     {
       "titel": "Doctor Who",
@@ -16,7 +16,7 @@
         {"nr": 16, "titel": "The End of Time (1)", "jaar": 2009, "tvdb": 6101698},
         {"nr": 17, "titel": "The End of Time (2)", "jaar": 2010, "tvdb": 1247711},
         {"nr": 34, "titel": "A Christmas Carol", "jaar": 2010, "tvdb": 2831831},
-        {"nr": 47, "titel": "The Doctor, the Widow and the Wardrobe", "jaar": 2011, "tvdb": 4195944},
+        {"nr": 48, "titel": "The Doctor, the Widow and the Wardrobe", "jaar": 2011, "tvdb": 4195944},
         {"nr": 66, "titel": "The Snowmen", "jaar": 2012, "tvdb": 4378968},
         {"nr": 83, "titel": "The Day of the Doctor", "jaar": 2013, "tvdb": 4562134},
         {"nr": 84, "titel": "The Time of the Doctor", "jaar": 2013, "tvdb": 4562135},
@@ -27,8 +27,8 @@
         {"nr": 156, "titel": "Resolution", "jaar": 2019, "tvdb": 6904705},
         {"nr": 157, "titel": "Revolution of the Daleks", "jaar": 2021, "tvdb": 7615160},
         {"nr": 158, "titel": "Eve of the Daleks", "jaar": 2022, "tvdb": 8873770},
-        {"nr": 209, "titel": "Legend of the Sea Devils", "jaar": 2022, "tvdb": 8921845},
-        {"nr": 210, "titel": "The Power of the Doctor", "jaar": 2022, "tvdb": 9391096}
+        {"nr": 159, "titel": "Legend of the Sea Devils", "jaar": 2022, "tvdb": 8921845},
+        {"nr": 161, "titel": "The Power of the Doctor", "jaar": 2022, "tvdb": 9391096}
       ]
     }
   ]
