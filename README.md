@@ -36,6 +36,9 @@ media-id query film "The Matrix" --jaar 1999       # identificeert en haalt alle
 media-id query film "The Matrix" --zoeken          # alleen de ruwe zoekresultaten per provider
 media-id query film --imdb tt0133093
 media-id query serie "Breaking Bad"
+media-id query serie "Doctor Who"                  # meerdere treffers: genummerde keuzelijst, kies met het nummer
+media-id query serie "Doctor Who" --keuze 2        # kies zonder te vragen
+media-id query serie "Sherlock" --kies             # toon de keuzelijst altijd, ook bij één duidelijke match
 media-id query serie --imdb tt0903747
 media-id query seizoenen --tvdb 81189 --volgorde dvd
 media-id query afleveringen --imdb tt0903747 --seizoen 1 --provider tvdb

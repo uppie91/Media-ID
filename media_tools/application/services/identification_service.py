@@ -169,6 +169,37 @@ class IdentificationService:
                 options = choice.options
                 notes.append(f"{provider.value}: {choice.reason}")
 
+        return self._complete(kind, title, year, chosen, options, searches, notes, cancel)
+
+    def confirm(
+        self, kind: MediaKind, candidate: Candidate, title: str, year: int | None = None,
+        searches: dict[ProviderName, LookupResult] | None = None, cancel: CancelToken | None = None,
+    ) -> Identification:
+        """Maak de identificatie af met een door de gebruiker gekozen kandidaat."""
+        notes = [f"Gekozen door gebruiker: {candidate.title} ({candidate.year or '?'}) bij {candidate.provider.value}"]
+        return self._complete(kind, title, year, candidate, (), searches or {}, notes, cancel, user_choice=True)
+
+    def candidate_ids(self, kind: MediaKind, candidates: tuple[Candidate, ...], cancel: CancelToken | None = None) -> tuple[Candidate, ...]:
+        """Vul de ID's van kandidaten aan (één detailopvraging per kandidaat bij de eigen provider),
+        zodat de gebruiker ze in een keuzelijst kan controleren."""
+        enriched = []
+        for c in candidates:
+            result = self._details(kind, c.ids, [c.provider], cancel)[c.provider]
+            enriched.append(replace(c, ids=merge_ids(c.ids, result.value.ids)) if result.ok else c)
+        return tuple(enriched)
+
+    @staticmethod
+    def all_options(result: "Identification", limit: int = 15) -> tuple[Candidate, ...]:
+        """Alle kandidaten met (ongeveer) deze titel bij de eerste bruikbare primaire provider."""
+        for provider in PRIMARY_ORDER[result.kind]:
+            search = result.searches.get(provider)
+            if search is None or not search.ok:
+                continue
+            matching = tuple(c for c in search.value if titles_match(c.title, result.title) or titles_match(c.original_title, result.title))
+            return (matching or search.value)[:limit]
+        return result.options
+
+    def _complete(self, kind, title, year, chosen, options, searches, notes, cancel, user_choice: bool = False) -> "Identification":
         details: dict[ProviderName, LookupResult] = {}
         ids = ProviderIds()
         if chosen is not None:
@@ -183,17 +214,19 @@ class IdentificationService:
                     chosen = fallback
                 details.update(self._details(kind, ids, [ProviderName.OMDB], cancel))
 
-        warnings = tuple(consistency_warnings(chosen, ids, details)) if chosen else ()
+        warnings: list[str] = list(consistency_warnings(chosen, ids, details)) if chosen else []
+        if chosen is not None and not user_choice and not (titles_match(chosen.title, title) or titles_match(chosen.original_title, title)):
+            warnings.append(f"gekozen titel '{chosen.title}' wijkt af van '{title}'")
 
         if chosen is None:
             status = LookupStatus.NOT_FOUND
             if options:
-                notes.append("Geen automatische keuze: kies een kandidaat en vraag op ID op (--tmdb/--imdb/--tvdb).")
+                notes.append("Geen automatische keuze: kies een kandidaat.")
         else:
             status = LookupStatus.FOUND
             if ids.imdb is None:
                 notes.append("Geen IMDb-ID gevonden.")
-        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes), warnings)
+        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes), tuple(warnings))
 
     def _omdb_by_variants(self, kind, title, year, extra_titles, cancel, notes) -> Candidate | None:
         for variant in title_variants(title, *extra_titles):
