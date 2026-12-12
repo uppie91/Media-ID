@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 from media_tools.application.services.library import LibrarySection, library_sections
-from media_tools.domain.folder_names import DEFAULT_VIDEO_EXTS
+from media_tools.domain.folder_names import DEFAULT_SUBTITLE_EXTS, DEFAULT_VIDEO_EXTS
 from media_tools.infrastructure.config.app_config import (
     ConfigError,
     default_config_path,
@@ -17,6 +17,7 @@ from media_tools.infrastructure.config.app_config import (
 )
 from media_tools.infrastructure.config.credentials import (
     CredentialsError,
+    application_dir,
     default_secrets_path,
     load_credentials,
     write_template,
@@ -81,22 +82,38 @@ class IdentificationProvider:
             return self._service
 
 
-def video_exts(config_path: Path) -> tuple[str, ...]:
+def media_exts(config_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     try:
-        return load_app_config(config_path).video_exts
+        config = load_app_config(config_path)
     except ConfigError:
-        return DEFAULT_VIDEO_EXTS
+        return DEFAULT_VIDEO_EXTS, DEFAULT_SUBTITLE_EXTS
+    return config.video_exts, config.subtitle_exts
 
 
-def make_detail_services(provider: IdentificationProvider, config_path: Path, listdir=list_entries):
+RENAME_LOG_NAME = "rename-log.jsonl"
+
+
+def make_renamer(log_path: Path | None = None):
+    from media_tools.application.services.rename import RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    return RenameService(LocalFileSystem(), JsonlRenameLog(log_path or application_dir() / RENAME_LOG_NAME))
+
+
+def make_detail_services(provider: IdentificationProvider, config_path: Path, listdir=list_entries, renamer=None):
     from media_tools.application.services import folder_details as fd
     from media_tools.ui.detail_panel import DetailServices
 
     return DetailServices(
-        inspect=lambda sel: fd.inspect_folder(sel.kind, sel.name, sel.path, sel.depth, listdir, video_exts(config_path)),
+        inspect=lambda sel: fd.inspect_folder(sel.kind, sel.name, sel.path, sel.depth, listdir, *media_exts(config_path)),
         lookup=lambda details: fd.lookup(provider.get(), details),
         choices=lambda proposal: fd.choice_list(provider.get(), proposal.identification),
         confirm=lambda proposal, candidate: fd.confirm(provider.get(), proposal.identification, candidate),
+        prepare=renamer.prepare if renamer else None,
+        apply=renamer.apply if renamer else None,
     )
 
 
@@ -114,9 +131,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(sys.argv if argv is None else ["media-id", *argv])
     app.setApplicationName("Media-ID")
     provider = IdentificationProvider(secrets_path, config_path)
+    renamer = make_renamer()
     window = MainWindow(
         lambda: load_sections(config_path), list_entries, files, open_in_editor,
-        make_detail_services(provider, config_path), provider.reset,
+        make_detail_services(provider, config_path, renamer=renamer), provider.reset, renamer,
     )
     window.show()
     return app.exec()

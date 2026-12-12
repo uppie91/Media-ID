@@ -21,7 +21,9 @@ from media_tools.application.services.identification_service import (
     IdentificationService,
     matches_title,
 )
+from media_tools.application.services.rename import RenameOp, join, parent_of
 from media_tools.domain.folder_names import (
+    DEFAULT_SUBTITLE_EXTS,
     DEFAULT_VIDEO_EXTS,
     FolderRole,
     ScannedFolder,
@@ -53,6 +55,7 @@ class FolderDetails:
     path: str
     type: FolderType
     video_files: tuple[str, ...] = ()  # namen van videobestanden direct in de map
+    subtitle_files: tuple[str, ...] = ()  # namen van ondertitelbestanden direct in de map
     problems: tuple[str, ...] = ()  # wat er aan de mapnaam ontbreekt; leeg = volledig
 
     @property
@@ -79,6 +82,7 @@ ListDir = Callable[[str], Iterable[_Entry]]
 
 def inspect_folder(
     library: str, name: str, path: str, depth: int, listdir: ListDir, video_exts: Iterable[str] = DEFAULT_VIDEO_EXTS,
+    subtitle_exts: Iterable[str] = DEFAULT_SUBTITLE_EXTS,
 ) -> FolderDetails:
     """Bepaal wat de map is. Leest alleen de namen direct in de map (kan OSError geven)."""
     if depth == 0:
@@ -90,10 +94,13 @@ def inspect_folder(
     exts = {e.casefold() for e in video_exts}
     entries = list(listdir(path))
     videos = tuple(sorted((e.name for e in entries if not e.is_dir and os.path.splitext(e.name)[1].casefold() in exts), key=str.casefold))
+    subs_exts = {e.casefold() for e in subtitle_exts}
+    subtitles = tuple(sorted((e.name for e in entries if not e.is_dir and os.path.splitext(e.name)[1].casefold() in subs_exts), key=str.casefold))
     disc = any(e.is_dir and e.name.casefold() in DISC_FOLDERS for e in entries)
     if not videos and not disc:
         return FolderDetails(library, name, path, FolderType.GROUP)
-    return FolderDetails(library, name, path, FolderType.MOVIE, videos, tuple(name_problems(name) + media_problems(name, videos)))
+    problems = name_problems(name) + media_problems(name, videos)
+    return FolderDetails(library, name, path, FolderType.MOVIE, videos, subtitles, tuple(problems))
 
 
 def media_problems(folder_name: str, videos: tuple[str, ...]) -> list[str]:
@@ -187,6 +194,18 @@ class RenamePlan:
         return any(s.changes for s in self.steps)
 
 
+def subtitle_suffix(subtitle: str, video_stem: str) -> str | None:
+    """Wat er na de videonaam komt: 'Film.nl.forced.srt' bij video 'Film' -> '.nl.forced.srt'.
+    ``None`` als de ondertitel niet met de videonaam begint."""
+    stem, ext = os.path.splitext(subtitle)
+    if not stem.casefold().startswith(video_stem.casefold()):
+        return None
+    rest = stem[len(video_stem):]
+    if rest and not rest.startswith("."):
+        return None
+    return rest + ext.lower()
+
+
 def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str | None) -> RenamePlan:
     """Wat er zou worden hernoemd: de map en, bij films/3D, het videobestand. Voert niets uit."""
     steps = [RenameStep("map", details.name, proposed_name(details, title, year, imdb))]
@@ -195,7 +214,16 @@ def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str 
         if len(details.video_files) == 1:
             video = details.video_files[0]
             ext = os.path.splitext(video)[1]
-            steps.append(RenameStep("bestand", video, movie_file_name(title, year, imdb, ext)))
+            new_video = movie_file_name(title, year, imdb, ext)
+            steps.append(RenameStep("bestand", video, new_video))
+            new_stem = os.path.splitext(new_video)[0]
+            video_stem = os.path.splitext(video)[0]
+            for sub in details.subtitle_files:
+                suffix = subtitle_suffix(sub, video_stem)
+                if suffix is None:
+                    notes.append(f"ondertitel '{sub}' hoort niet bij het videobestand: blijft ongewijzigd")
+                    continue
+                steps.append(RenameStep("ondertitel", sub, new_stem + suffix))
         elif len(details.video_files) > 1:
             notes.append(f"{len(details.video_files)} videobestanden in de map: die worden niet automatisch hernoemd")
         else:
@@ -203,3 +231,18 @@ def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str 
     if imdb is None:
         notes.append("geen IMDb-ID: de naam is nog niet volledig")
     return RenamePlan(tuple(steps), tuple(notes))
+
+
+def rename_ops(details: FolderDetails, plan: RenamePlan, skip: Iterable[int] = ()) -> list[RenameOp]:
+    """De stappen als volledige paden: eerst de bestanden in de map, daarna de map zelf.
+    ``skip``: indexen in ``plan.steps`` die de gebruiker heeft uitgevinkt."""
+    skipped = set(skip)
+    parent = parent_of(details.path)
+    files, folders = [], []
+    for index, step in enumerate(plan.steps):
+        if step.what == "map":
+            op = RenameOp(step.what, details.path, join(parent, step.new), index not in skipped)
+            folders.append(op)
+        else:
+            files.append(RenameOp(step.what, join(details.path, step.old), join(details.path, step.new), index not in skipped))
+    return files + folders

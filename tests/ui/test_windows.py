@@ -181,3 +181,37 @@ def test_niveaunamen() -> None:
     assert level_name("3d", 1) == "Film"
     assert level_name("series", 2) == "Seizoen"
     assert level_name("films", 5) == "Map"
+
+
+def test_na_hernoemen_blijft_nieuwe_map_geselecteerd_en_terugdraaien(qtbot, bibliotheek) -> None:
+    from media_tools.application.services.rename import RenameOp, RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    renamer = RenameService(LocalFileSystem(), JsonlRenameLog(bibliotheek["tmp"] / "log.jsonl"))
+    files = [EditableFile("config.json", bibliotheek["tmp"] / "config.json", write_config_template)]
+    window = MainWindow(lambda: (library_sections({"films": (str(bibliotheek["films"]),)}), ""),
+                        list_entries, files, lambda p: None, None, None, renamer)
+    qtbot.addWidget(window)
+    tree = window.trees["films"]
+    root = tree.model.item(0)
+    qtbot.waitUntil(lambda: root.data(STATE_ROLE) == LOADED)
+    genre = root.child(0)
+    tree.tree.expand(genre.index())
+    qtbot.waitUntil(lambda: genre.data(STATE_ROLE) == LOADED)
+    old = genre.child(0).data(PATH_ROLE)
+    tree.tree.setCurrentIndex(genre.child(0).index())
+
+    new = old.replace("Heat (1995)", "Heat (1995) [imdbid-tt0113277]")
+    result = renamer.apply(renamer.prepare([RenameOp("map", old, new)])[0])
+    assert result.ok
+    window.detail.renamed.emit(old, new)
+    qtbot.waitUntil(lambda: tree.selected_path() == new)
+
+    window.confirm_undo = lambda ops: ops
+    window.act_undo.trigger()
+    qtbot.waitUntil(lambda: tree.selected_path() == old)
+    assert Path(old).exists() and not Path(new).exists()
+    assert renamer.last_undoable() is None

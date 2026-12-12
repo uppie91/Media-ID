@@ -30,9 +30,11 @@ from media_tools.application.services.library import (
     RootState,
     check_root,
 )
+from media_tools.application.services.rename import RenameService
 from media_tools.ui.background import run_in_background
 from media_tools.ui.detail_panel import DetailPanel, DetailServices
 from media_tools.ui.library_tree import FolderSelection, LibraryTree
+from media_tools.ui.rename_dialog import confirm_in_dialog
 
 CHECKING = "controleren…"
 
@@ -81,6 +83,7 @@ class MainWindow(QMainWindow):
         open_file: Callable[[Path], None],
         detail_services: DetailServices | None = None,
         on_reload: Callable[[], None] | None = None,
+        renamer: RenameService | None = None,
     ) -> None:
         super().__init__()
         self._load_sections = load_sections
@@ -88,6 +91,7 @@ class MainWindow(QMainWindow):
         self._files = files
         self._open_file = open_file
         self._on_reload = on_reload
+        self.renamer = renamer
         self._check_generation = 0
         self.sections: list[LibrarySection] = []
         self.states: dict[str, dict[str, RootState | None]] = {}
@@ -106,6 +110,7 @@ class MainWindow(QMainWindow):
         self.button_group.setExclusive(True)
         self.stack = QStackedWidget(self)
         self.detail = DetailPanel(detail_services, self)
+        self.detail.renamed.connect(self._on_renamed)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         splitter.addWidget(self.library_panel)
@@ -120,6 +125,38 @@ class MainWindow(QMainWindow):
 
     # --- menu's -----------------------------------------------------------------------------
 
+    def _on_renamed(self, old: str, new: str) -> None:
+        tree = self.active_tree()
+        if tree is not None:
+            tree.refresh(moved=(old, new))
+        self.statusBar().showMessage(f"Hernoemd: {new}")
+
+    def undo_last_rename(self) -> None:
+        if self.renamer is None:
+            return
+        entry = self.renamer.last_undoable()
+        if entry is None:
+            self.statusBar().showMessage("Er is geen hernoeming om terug te draaien.")
+            return
+        ops = self.renamer.undo_ops(entry)
+        if self.confirm_undo(ops) is None:
+            return
+        renamer = self.renamer
+        self.statusBar().showMessage("Terugdraaien…")
+        run_in_background(lambda: renamer.undo(entry), self._on_undone,
+                          lambda exc: self.statusBar().showMessage(f"Terugdraaien mislukt: {exc}"))
+
+    def confirm_undo(self, ops):
+        """Vraag bevestiging (vervangbaar in tests)."""
+        return confirm_in_dialog(self, ops, (), [], True, title="Laatste hernoeming terugdraaien", checkable=False)
+
+    def _on_undone(self, result) -> None:
+        self.statusBar().showMessage(("Teruggedraaid: " if result.ok else "") + result.summary())
+        if result.ok:
+            folder = next((op for op in result.done if op.kind == "map"), None)
+            for tree in self.trees.values():
+                tree.refresh(moved=(folder.src, folder.dst) if folder else None)
+
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&Bestand")
         self.act_refresh = QAction("Ververs", self)
@@ -129,6 +166,10 @@ class MainWindow(QMainWindow):
         act_quit.setShortcut(QKeySequence(QKeySequence.StandardKey.Quit))
         act_quit.triggered.connect(self.close)
         file_menu.addAction(self.act_refresh)
+        self.act_undo = QAction("Laatste hernoeming terugdraaien…", self)
+        self.act_undo.triggered.connect(self.undo_last_rename)
+        self.act_undo.setEnabled(self.renamer is not None)
+        file_menu.addAction(self.act_undo)
         file_menu.addSeparator()
         file_menu.addAction(act_quit)
 

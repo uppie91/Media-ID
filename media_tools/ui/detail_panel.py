@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -31,13 +31,16 @@ from media_tools.application.services.folder_details import (
     Proposal,
     RenamePlan,
     proposed_name,
+    rename_ops,
     rename_plan,
 )
 from media_tools.application.services.folder_identification import ScanStatus
+from media_tools.application.services.rename import RenameOp, RenameResult
 from media_tools.domain.folder_names import parse_folder_name
 from media_tools.domain.models import Candidate, normalize_imdb_id
 from media_tools.ui.background import run_in_background
 from media_tools.ui.library_tree import FolderSelection
+from media_tools.ui.rename_dialog import confirm_in_dialog
 
 RED = "#c62828"
 GREEN = "#2e7d32"
@@ -55,8 +58,11 @@ class DetailServices:
     confirm: Callable[[Proposal, Candidate], Proposal]
     # Toont de keuzelijst (UI-thread); ``None`` = niets gekozen. Vervangbaar in tests.
     choose: Callable[[QWidget, str, tuple[Candidate, ...]], Candidate | None] | None = None
-    # Toont het hernoemvoorbeeld (UI-thread). Vervangbaar in tests.
-    preview: Callable[[QWidget, RenamePlan], None] | None = None
+    # Hernoemen: voorbeeld voorbereiden en uitvoeren (achtergrond). ``None`` = alleen voorbeeld tonen.
+    prepare: Callable[[list[RenameOp]], tuple[list[RenameOp], list[str]]] | None = None
+    apply: Callable[[list[RenameOp]], RenameResult] | None = None
+    # Toont het voorbeeld met vinkjes (UI-thread); geeft de gekozen stappen of ``None``. Vervangbaar in tests.
+    confirm_rename: Callable[..., list[RenameOp] | None] | None = None
 
 
 class CandidateDialog(QDialog):
@@ -103,44 +109,19 @@ def choose_in_dialog(parent: QWidget, title: str, candidates: tuple[Candidate, .
     return dialog.selected() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
-class RenamePreviewDialog(QDialog):
-    def __init__(self, parent: QWidget | None, plan: RenamePlan) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Hernoemen (voorbeeld)")
-        self.resize(820, 300)
-        layout = QVBoxLayout(self)
-        table = QTableWidget(len(plan.steps), 3, self)
-        table.setHorizontalHeaderLabels(["", "Huidige naam", "Nieuwe naam"])
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        for row, step in enumerate(plan.steps):
-            table.setItem(row, 0, QTableWidgetItem(step.what))
-            table.setItem(row, 1, QTableWidgetItem(step.old))
-            table.setItem(row, 2, QTableWidgetItem(step.new if step.changes else "(blijft gelijk)"))
-        layout.addWidget(table)
-        for note in plan.notes:
-            layout.addWidget(QLabel("• " + note, self))
-        warning = QLabel("Hernoemen is nog niet ingeschakeld: er is niets gewijzigd.", self)
-        warning.setStyleSheet(f"color: {RED}; font-weight: bold;")
-        layout.addWidget(warning)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        buttons.button(QDialogButtonBox.StandardButton.Close).setText("Sluiten")
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-
-def preview_in_dialog(parent: QWidget, plan: RenamePlan) -> None:
-    RenamePreviewDialog(parent, plan).exec()
-
-
 def _colored(label: QLabel, text: str, color: str | None, bold: bool = True) -> None:
     label.setText(text)
     style = f"color: {color};" if color else ""
     label.setStyleSheet(style + (" font-weight: bold;" if bold else ""))
 
 
+# Welke soorten nu echt hernoemd mogen worden (series volgen later).
+EXECUTABLE_TYPES = (FolderType.MOVIE,)
+
+
 class DetailPanel(QWidget):
+    renamed = Signal(str, str)  # oud pad, nieuw pad van de map (na een geslaagde hernoeming)
+
     def __init__(self, services: DetailServices | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.services = services
@@ -207,7 +188,7 @@ class DetailPanel(QWidget):
         self.btn_rename.clicked.connect(self.show_rename_preview)
         layout.addWidget(self.btn_lookup)
         layout.addWidget(self.btn_rename)
-        self.lbl_note = QLabel("Hernoemen toont nu alleen een voorbeeld; er wordt niets gewijzigd.", self)
+        self.lbl_note = QLabel("Hernoemen toont eerst een voorbeeld; pas na 'Hernoemen uitvoeren' wordt er iets gewijzigd.", self)
         self.lbl_note.setStyleSheet("color: gray;")
         self.lbl_note.setWordWrap(True)
         layout.addWidget(self.lbl_note)
@@ -435,6 +416,47 @@ class DetailPanel(QWidget):
 
     def show_rename_preview(self) -> None:
         plan = self.current_plan()
-        if plan is None or self.services is None:
+        if plan is None or self.services is None or self.details is None:
             return
-        (self.services.preview or preview_in_dialog)(self, plan)
+        details = self.details
+        ops = rename_ops(details, plan)
+        can_execute = details.type in EXECUTABLE_TYPES and self.services.prepare is not None and self.services.apply is not None
+        token = self._token
+        if self.services.prepare is None:
+            self._confirm(token, details, plan.notes, ops, [], False)
+            return
+        prepare = self.services.prepare
+        run_in_background(
+            lambda: prepare(ops),
+            lambda res: self._confirm(token, details, plan.notes, res[0], res[1], can_execute),
+            lambda exc: self._on_lookup_error(token, exc),
+        )
+
+    def _confirm(self, token: int, details: FolderDetails, notes, ops: list[RenameOp], problems: list[str], can_execute: bool) -> None:
+        if token != self._token:
+            return
+        confirm = self.services.confirm_rename or confirm_in_dialog
+        blocked = "" if can_execute else "Hernoemen is voor deze soort nog niet ingeschakeld: alleen een voorbeeld."
+        chosen = confirm(self, ops, notes, problems, can_execute, blocked_reason=blocked)
+        if not chosen or not can_execute:
+            return
+        apply = self.services.apply
+        self.lbl_remark.setText("hernoemen…")
+        self.lbl_remark.setStyleSheet("")
+        self._refresh_buttons(busy=True)
+        self.btn_rename.setEnabled(False)
+        run_in_background(
+            lambda: apply(chosen),
+            lambda result: self._on_renamed(token, details, result),
+            lambda exc: self._on_lookup_error(token, exc),
+        )
+
+    def _on_renamed(self, token: int, details: FolderDetails, result: RenameResult) -> None:
+        if token != self._token:
+            return
+        _colored(self.lbl_remark, result.summary(), GREEN if result.ok else RED, bold=not result.ok)
+        self._refresh_buttons(busy=False)
+        self.last_result = result
+        if result.ok:
+            folder = next((op for op in result.done if op.src == details.path), None)
+            self.renamed.emit(details.path, folder.dst if folder else details.path)
