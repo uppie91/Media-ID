@@ -2,6 +2,7 @@
 
 Voorbeelden::
 
+    media-id gui                                            (grafische app)
     media-id status
     media-id config pad
     media-id config init
@@ -105,6 +106,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="store_true", help="toon versie")
     p.add_argument("-v", "--verbose", action="store_true", help="toon HTTP-logregels (zonder sleutels)")
     sub = p.add_subparsers(dest="cmd")
+
+    sub.add_parser("gui", help="start de grafische app (startvenster met Films, 3D en Series)")
 
     st = sub.add_parser("status", help="controleer per provider of de sleutel werkt")
     st.add_argument("--json", action="store_true")
@@ -801,6 +804,11 @@ def main(
     if args.cmd is None:
         _parser().print_help(out)
         return 0
+
+    if args.cmd == "gui":
+        from media_tools.ui.gui import main as gui_main
+
+        return gui_main([])
 
     path = default_secrets_path()
     config_path = default_config_path()

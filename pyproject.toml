@@ -11,6 +11,9 @@ requires-python = ">=3.12"
 [project.scripts]
 media-id = "media_tools.main:main"
 
+[project.gui-scripts]
+media-id-gui = "media_tools.ui.gui:main"
+
 [tool.setuptools.packages.find]
 include = ["media_tools*"]
 
