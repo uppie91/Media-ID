@@ -101,6 +101,10 @@ def test_keuzelijst_vult_voorstel_en_hernoemen_toont_alleen_voorbeeld(qtbot, tmp
     assert picked and picked[0][1] == CANDIDATES
     assert panel.ed_year.text() == "2017" and panel.ed_imdb.text() == "tt2406566"
     assert panel.ed_proposal.text() == "Atomic Blonde (2017) [imdbid-tt2406566]"
+    assert panel.ed_media_proposal.text() == "Atomic Blonde (2017) [imdbid-tt2406566].mkv"
+    form = panel.layout().itemAt(1).layout()
+    assert form.labelForField(panel.ed_media_proposal).text() == "Voorstel naam mediabestand:"
+    assert form.labelForField(panel.lbl_current).text() == "Huidige directorynaam:"
     assert panel.btn_rename.isEnabled() and panel.btn_rename.styleSheet() == GREEN_BUTTON
 
     panel.btn_rename.click()
@@ -146,3 +150,12 @@ def test_keuzedialoog_toont_titel_jaar_imdb(qtbot) -> None:
     assert dialog.table.item(1, 2).text() == "tt7395968"
     dialog.table.selectRow(1)
     assert dialog.selected() is CANDIDATES[1]
+
+
+def test_serie_toont_geen_mediabestandvelden(qtbot, tmp_path) -> None:
+    panel = _panel(qtbot, fd.Proposal(ScanStatus.NOT_FOUND), [], [])
+    (tmp_path / "Bones (2005)").mkdir()
+    panel.show_selection(FolderSelection("series", "Bones (2005)", str(tmp_path / "Bones (2005)"), 1))
+    qtbot.waitUntil(lambda: panel.details is not None)
+    assert panel.ed_media_proposal.isHidden() and panel.lbl_media.isHidden()
+    assert not panel.ed_proposal.isHidden()
