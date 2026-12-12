@@ -39,7 +39,7 @@ een map wordt pas gelezen als je hem openklapt) en rechts de gegevens van de ges
 
 Klik je een film, 3D-film of serie aan, dan toont het rechterpaneel de huidige naam en het
 mediabestand. De naam is **rood** als map, mediabestand, jaartal of IMDb-ID niet volledig of juist
-zijn (doel: `Titel (Jaar) [imdbid-tt…]` voor map en videobestand, series `Titel (Jaar) {imdb-tt…}`),
+zijn (doel: `Titel (Jaar) [imdbid-tt…]` voor map en videobestand, ook bij series),
 en anders groen. *Voorstel ophalen* zoekt bij de providers; bij meerdere mogelijkheden kies je uit
 een lijst met titel, jaar en IMDb-ID. *Hernoemen* toont nu alleen een voorbeeld: er wordt nog niets
 gewijzigd.

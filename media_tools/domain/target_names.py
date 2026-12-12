@@ -5,9 +5,9 @@ Films en 3D (map én videobestand)::
     Ballerina (2025) [imdbid-tt7181546]
     Ballerina (2025) [imdbid-tt7181546].mkv
 
-Series (hoofdmap)::
+Series (hoofdmap), zelfde haken::
 
-    Bones (2005) {imdb-tt0460627}
+    Bones (2005) [imdbid-tt0460627]
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import unicodedata
 WINDOWS_FORBIDDEN = set('<>:"/\\|?*')
 
 _MOVIE_COMPLETE = re.compile(r"^(?P<title>\S.*?) \((?P<year>(?:18|19|20)\d{2})\) \[imdbid-(?P<imdb>tt\d{7,})\]$")
-_SERIES_COMPLETE = re.compile(r"^(?P<title>\S.*?) \((?P<year>(?:18|19|20)\d{2})\) \{imdb-(?P<imdb>tt\d{7,})\}$")
 
 
 def safe_title(title: str) -> str:
@@ -47,15 +46,13 @@ def movie_file_name(title: str, year: int | None, imdb: str | None, ext: str) ->
 
 
 def series_folder_name(title: str, year: int | None, imdb: str | None) -> str:
-    base = _base(title, year)
-    return f"{base} {{imdb-{imdb}}}" if imdb else base
+    return movie_folder_name(title, year, imdb)
 
 
-def name_problems(name: str, series: bool = False) -> list[str]:
+def name_problems(name: str) -> list[str]:
     """Wat er aan een map- of bestandsnaam (zonder extensie) ontbreekt t.o.v. het doelformaat.
     Leeg = volledig (titel, jaartal en IMDb-ID in de juiste opmaak)."""
-    pattern = _SERIES_COMPLETE if series else _MOVIE_COMPLETE
-    if pattern.match(name):
+    if _MOVIE_COMPLETE.match(name):
         return []
     problems = []
     if not re.search(r"\((?:18|19|20)\d{2}\)", name):
@@ -63,6 +60,5 @@ def name_problems(name: str, series: bool = False) -> list[str]:
     if not re.search(r"tt\d{7,}", name, re.IGNORECASE):
         problems.append("geen IMDb-ID")
     if not problems:
-        expected = "{imdb-tt…}" if series else "[imdbid-tt…]"
-        problems.append(f"opmaak wijkt af (verwacht 'Titel (Jaar) {expected}')")
+        problems.append("opmaak wijkt af (verwacht 'Titel (Jaar) [imdbid-tt…]')")
     return problems
