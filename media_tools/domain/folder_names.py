@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from enum import Enum
 
 from media_tools.domain.models import ProviderIds, normalize_imdb_id
 
@@ -25,6 +26,7 @@ _ID_PATTERNS = {
     "tmdb": re.compile(r"[\[{(]\s*tmdb(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),
     "tvdb": re.compile(r"[\[{(]\s*tvdb(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),
 }
+_YEAR_RANGE = re.compile(r"[(\[]\s*((?:18|19|20)\d{2})\s*[-\u2013]\s*((?:18|19|20)\d{2})\s*[)\]]")
 _BARE_IMDB = re.compile(r"\b(tt\d{7,})\b", re.I)
 _BRACKETED_YEAR = re.compile(r"[(\[]\s*((?:18|19|20)\d{2})\s*[)\]]")
 _LOOSE_YEAR = re.compile(r"(?<![\d])((?:18|19|20)\d{2})(?![\d])")
@@ -43,6 +45,16 @@ class ParsedName:
     year: int | None
     ids: ProviderIds = field(default_factory=ProviderIds)
     tags: tuple[str, ...] = ()  # bijv. '3D', 'HSBS', '1080p'
+    # '(1983 - 2026)': oudste en nieuwste film onder een genre- of collectiemap; nooit een filmjaar
+    year_range: tuple[int, int] | None = None
+
+
+class FolderRole(str, Enum):
+    MEDIA = "media"    # map met direct een videobestand (of BDMV/VIDEO_TS): een film, seizoen, ...
+    FILE = "bestand"   # los videobestand in een groeperingsmap
+    GROUP = "groep"    # genre-, collectie- of serie-map: hierin wordt verder gezocht
+    EMPTY = "leeg"     # map zonder video, ook niet in submappen
+    ERROR = "fout"     # niet leesbaar of te diep
 
 
 @dataclass(frozen=True)
@@ -54,6 +66,8 @@ class ScannedFolder:
     relative: str        # pad ten opzichte van het scanpad, bijv. 'A-D\\Avatar (2009)'
     parsed: ParsedName | None = None
     error: str | None = None  # map kon niet worden gelezen
+    role: FolderRole = FolderRole.MEDIA
+    videos: int = 0  # aantal videobestanden direct in deze map
 
 
 def _strip_ids(text: str) -> tuple[str, ProviderIds]:
@@ -86,6 +100,11 @@ def _valid(year: str) -> bool:
 
 def parse_folder_name(name: str) -> ParsedName:
     text, ids = _strip_ids(name)
+    year_range: tuple[int, int] | None = None
+    if (r := _YEAR_RANGE.search(text)) and _valid(r.group(1)) and _valid(r.group(2)):
+        year_range = (int(r.group(1)), int(r.group(2)))
+        title = _clean_title(text[: r.start()]) or _clean_title(text)
+        return ParsedName(name, title, None, ids, (), year_range)
     # scene-stijl 'The.Matrix.1999.1080p': punten/underscores als spaties
     if " " not in text.strip() and (text.count(".") >= 2 or "_" in text):
         text = text.replace(".", " ").replace("_", " ")

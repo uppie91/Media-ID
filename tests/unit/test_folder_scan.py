@@ -8,14 +8,14 @@ import os
 
 import pytest
 
-from media_tools.application.services.folder_identification import ScanStatus, identify_folder
+from media_tools.application.services.folder_identification import ScanStatus, check_ranges, identify_folder, scan_units
 from media_tools.application.services.identification_service import Identification
 from media_tools.cli import main
-from media_tools.domain.folder_names import ScannedFolder, parse_folder_name
+from media_tools.domain.folder_names import FolderRole, ScannedFolder, parse_folder_name
 from media_tools.domain.models import Candidate, LookupResult, LookupStatus, MediaKind, ProviderIds, ProviderName
 from media_tools.infrastructure.config.app_config import AppConfig, ConfigError, load_app_config, write_config_template
 from media_tools.infrastructure.config.credentials import Credentials
-from media_tools.infrastructure.filesystem.folder_scanner import scan_folders
+from media_tools.infrastructure.filesystem.folder_scanner import Entry, scan_media
 from tests.fakes import FakeTransport, fast_service
 from tests.unit.test_identification import asterix_transport
 
@@ -53,49 +53,123 @@ def test_ids_en_tags_uit_mapnaam():
 # --- scannen ----------------------------------------------------------------
 
 def make_tree(root, *paths):
+    """Paden die op een extensie eindigen worden (lege) bestanden, de rest mappen."""
     for p in paths:
-        os.makedirs(os.path.join(root, *p.split("/")), exist_ok=True)
+        full = os.path.join(root, *p.split("/"))
+        if os.path.splitext(p)[1] and not p.endswith(")"):
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            open(full, "w").close()
+        else:
+            os.makedirs(full, exist_ok=True)
 
 
-def test_scan_vindt_filmmappen_en_daalt_af_in_groeperingsmappen(tmp_path):
+def roles(found):
+    return [(f.relative.replace(os.sep, "/"), f.role.value) for f in found]
+
+
+def test_scan_daalt_af_tot_mappen_met_video(tmp_path):
     make_tree(tmp_path,
-              "The Matrix (1999)/Subs",
-              "A-D/Avatar (2009)/Extras",
-              "A-D/Dune (2021)",
-              "1917",
-              ".hidden (2000)", "@eaDir", "#recycle", "System Volume Information")
-    (tmp_path / "losse film.mkv").write_text("x")
-    found = list(scan_folders(str(tmp_path)))
-    assert [f.relative for f in found] == ["1917", os.path.join("A-D", "Avatar (2009)"), os.path.join("A-D", "Dune (2021)"), "The Matrix (1999)"]
-    assert found[1].parsed.title == "Avatar" and found[1].path == os.path.join(str(tmp_path), "A-D", "Avatar (2009)")
+              "Action (1983 - 2026)/Die Hard (1988)/Die Hard (1988).mkv",
+              "Action (1983 - 2026)/Die Hard (1988)/Subs/nl.srt",
+              "Music (1973 - 1998)/Mamma Mia (2008 - 2018)/Mamma Mia! (2008)/film.mkv",
+              "Music (1973 - 1998)/Mamma Mia (2008 - 2018)/Mamma Mia! Here We Go Again (2018)/film.mp4",
+              "Music (1973 - 1998)/Still Crazy (1998)/BDMV",
+              "Music (1973 - 1998)/Losse Film (1990).avi",
+              "Music (1973 - 1998)/Alleen ondertitels (2000)/x.srt",
+              "Drama (1962 - 2025)/Leeg/Ook leeg",
+              ".hidden (2000)/a.mkv", "@eaDir/a.mkv", "#recycle", "System Volume Information",
+              "Los in root (2001).mkv", "notities.txt")
+    found = list(scan_media(str(tmp_path)))
+    assert roles(found) == [
+        ("Action (1983 - 2026)/Die Hard (1988)", "media"),
+        ("Action (1983 - 2026)", "groep"),
+        ("Drama (1962 - 2025)", "leeg"),
+        ("Los in root (2001).mkv", "bestand"),
+        ("Music (1973 - 1998)/Alleen ondertitels (2000)", "leeg"),
+        ("Music (1973 - 1998)/Losse Film (1990).avi", "bestand"),
+        ("Music (1973 - 1998)/Mamma Mia (2008 - 2018)/Mamma Mia! (2008)", "media"),
+        ("Music (1973 - 1998)/Mamma Mia (2008 - 2018)/Mamma Mia! Here We Go Again (2018)", "media"),
+        ("Music (1973 - 1998)/Mamma Mia (2008 - 2018)", "groep"),
+        ("Music (1973 - 1998)/Still Crazy (1998)", "media"),
+        ("Music (1973 - 1998)", "groep"),
+    ]
+    losse = next(f for f in found if f.name == "Losse Film (1990).avi")
+    assert (losse.parsed.title, losse.parsed.year) == ("Losse Film", 1990)
+
+
+def test_map_met_jaarbereik_is_altijd_een_groep(tmp_path):
+    make_tree(tmp_path, "Mamma Mia (2008 - 2018)/los.mkv", "Mamma Mia (2008 - 2018)/Mamma Mia! (2008)/film.mkv")
+    assert roles(scan_media(str(tmp_path))) == [
+        ("Mamma Mia (2008 - 2018)/los.mkv", "bestand"),
+        ("Mamma Mia (2008 - 2018)/Mamma Mia! (2008)", "media"),
+        ("Mamma Mia (2008 - 2018)", "groep"),
+    ]
+
+
+def test_jaarbereik_is_geen_filmjaar():
+    parsed = parse_folder_name("Action (1983 - 2026)")
+    assert (parsed.title, parsed.year, parsed.year_range) == ("Action", None, (1983, 2026))
 
 
 def test_scan_respecteert_diepte(tmp_path):
-    make_tree(tmp_path, "A-D/Avatar (2009)")
-    assert [f.relative for f in scan_folders(str(tmp_path), max_depth=1)] == ["A-D"]
+    make_tree(tmp_path, "A/B/C (2000)/film.mkv")
+    assert roles(scan_media(str(tmp_path), max_depth=2))[0] == ("A/B", "fout")
+    assert roles(scan_media(str(tmp_path), max_depth=3))[0] == ("A/B/C (2000)", "media")
 
 
 def test_scan_wijzigt_niets(tmp_path):
-    make_tree(tmp_path, "The Matrix (1999)/Subs", "A-D/Avatar (2009)")
+    make_tree(tmp_path, "Action (1983 - 2026)/Die Hard (1988)/film.mkv", "Action (1983 - 2026)/Die Hard (1988)/Subs/nl.srt")
     before = sorted((d, tuple(sorted(f)), tuple(sorted(s))) for d, f, s in os.walk(tmp_path))
     mtimes = {p: os.stat(p).st_mtime_ns for p, _, _ in os.walk(tmp_path)}
-    list(scan_folders(str(tmp_path)))
+    list(scan_media(str(tmp_path)))
     assert sorted((d, tuple(sorted(f)), tuple(sorted(s))) for d, f, s in os.walk(tmp_path)) == before
     assert {p: os.stat(p).st_mtime_ns for p, _, _ in os.walk(tmp_path)} == mtimes
 
 
 def test_onbereikbaar_pad_geeft_foutregel(tmp_path):
-    found = list(scan_folders(str(tmp_path / "bestaat-niet")))
+    found = list(scan_media(str(tmp_path / "bestaat-niet")))
     assert len(found) == 1 and found[0].error == "pad bestaat niet of is niet bereikbaar"
 
 
 def test_onleesbare_submap_geeft_foutregel():
     def listdir(path):
         if path == "root":
-            return [("Geheim", "root/Geheim"), ("Up (2009)", "root/Up (2009)")]
+            return [Entry("Geheim", "root/Geheim", True), Entry("Up (2009)", "root/Up (2009)", True)]
+        if path == "root/Up (2009)":
+            return [Entry("up.mkv", "root/Up (2009)/up.mkv", False)]
         raise PermissionError(13, "denied")
-    found = list(scan_folders("root", listdir=listdir))
-    assert [(f.name, f.error) for f in found] == [("Geheim", "geen toegang"), ("Up (2009)", None)]
+    found = list(scan_media("root", listdir=listdir))
+    assert [(f.name, f.role.value, f.error) for f in found] == [("Geheim", "fout", "geen toegang"), ("Up (2009)", "media", None)]
+
+
+def test_series_seizoensmappen_horen_bij_de_serie(tmp_path):
+    make_tree(tmp_path,
+              "Drama (2000 - 2010)/Breaking Bad (2008)/Season 01/e1.mkv", "Drama (2000 - 2010)/Breaking Bad (2008)/Season 02/e1.mkv",
+              "Drama (2000 - 2010)/Breaking Bad (2008)/Specials/s1.mkv", "Drama (2000 - 2010)/Breaking Bad (2008)/Extras/x.mkv",
+              "Doctor Who (2005)/Series 1/e1.mkv",
+              "Fawlty Towers/e1.mkv",
+              "Drama (2000 - 2010)/los S01E01.mkv")
+    units = scan_units(list(scan_media(str(tmp_path))), MediaKind.SERIES)
+    assert [(u.folder.relative.replace(os.sep, "/"), u.note, u.identify) for u in units] == [
+        ("Doctor Who (2005)", "1 seizoen", True),
+        ("Drama (2000 - 2010)/Breaking Bad (2008)", "3 seizoenen", True),
+        ("Drama (2000 - 2010)/los S01E01.mkv", "los bestand", False),
+        ("Fawlty Towers", "", True),
+    ]
+    assert units[1].folder.parsed.title == "Breaking Bad" and units[1].folder.videos == 4
+
+
+def test_controle_jaarbereik(tmp_path):
+    make_tree(tmp_path,
+              "Action (1983 - 2026)/Die Hard (1988)/f.mkv", "Action (1983 - 2026)/Dune (2021)/f.mkv",
+              "Music (1973 - 1998)/Jesus Christ Superstar (1973)/f.mkv", "Music (1973 - 1998)/Still Crazy (1998)/f.mkv",
+              "Music (1973 - 1998)/Zonder jaar/f.mkv")
+    entries = list(scan_media(str(tmp_path)))
+    checks = check_ranges(entries, scan_units(entries, MediaKind.MOVIE))
+    assert [(c.folder.name, c.expected, c.actual, c.count, c.without_year, c.ok) for c in checks] == [
+        ("Action (1983 - 2026)", (1983, 2026), (1988, 2021), 2, 0, False),
+        ("Music (1973 - 1998)", (1973, 1998), (1973, 1998), 3, 1, True),
+    ]
 
 
 # --- identificatie per map ----------------------------------------------------
@@ -195,24 +269,25 @@ def run(argv, transport=None):
 
 def test_cli_scan_films_uit_config(cli_env):
     films = cli_env / "Films"
-    make_tree(films, "Asterix and Cleopatra (1968)/Subs")
+    make_tree(films, "Avontuur (1960 - 1970)/Asterix and Cleopatra (1968)/film.mkv", "Avontuur (1960 - 1970)/Asterix and Cleopatra (1968)/Subs")
     (cli_env / "config.json").write_text(json.dumps({"media": {"films": [str(films)]}}))
     code, out = run(["scan", "films", "--csv", str(cli_env / "uit.csv")])
     assert code == 0
-    line = next(l for l in out.splitlines() if l.startswith("Asterix and Cleopatra (1968)"))
+    line = next(l for l in out.splitlines() if l.startswith(os.path.join("Avontuur (1960 - 1970)", "Asterix and Cleopatra (1968)")))
     assert "Asterix and Cleopatra" in line and "1968" in line and "tt0062687" in line and "9929" in line and "OK" in line
-    assert "Filmmappen: 1 (alleen mapnamen gelezen" in out
+    assert "Films: 1 (alleen namen gelezen" in out
+    assert "Jaarbereik" in out and "1960 - 1970  1968 - 1968" in out and "WIJKT AF" in out
     csv_text = (cli_env / "uit.csv").read_text(encoding="utf-8-sig")
     assert csv_text.splitlines()[0].startswith("Scanpad;Map;Gevonden titel;Jaar;IMDb")
     assert "tt0062687" in csv_text
-    assert sorted(os.listdir(films / "Asterix and Cleopatra (1968)")) == ["Subs"]
+    assert sorted(os.listdir(films / "Avontuur (1960 - 1970)" / "Asterix and Cleopatra (1968)")) == ["Subs", "film.mkv"]
 
 
 def test_cli_scan_max_en_json(cli_env):
-    make_tree(cli_env / "F", "Asterix and Cleopatra (1968)", "Zzz Onbekend (1950)")
+    make_tree(cli_env / "F", "Asterix and Cleopatra (1968)/a.mkv", "Zzz Onbekend (1950)/b.mkv")
     code, out = run(["scan", "films", "--pad", str(cli_env / "F"), "--max", "1", "--json"])
-    data = json.loads(out)
-    assert code == 0 and len(data) == 1 and data[0]["imdb"] == "tt0062687" and data[0]["jaar_uit_map"] == 1968
+    data = json.loads(out)["resultaten"]
+    assert code == 0 and len(data) == 1 and data[0]["imdb"] == "tt0062687" and data[0]["jaar_uit_naam"] == 1968
 
 
 def test_cli_scan_zonder_paden_geeft_uitleg(cli_env, capsys):
