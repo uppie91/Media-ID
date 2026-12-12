@@ -50,6 +50,18 @@ class EpisodeProposal:
     status: ScanStatus
     remark: str = ""
     subtitles: tuple[tuple[str, str], ...] = ()  # (huidige naam, nieuwe naam)
+    imdb_from_series: bool = False  # geen eigen IMDb-ID: die van de serie gebruikt (besluit Jeroen 12-12-2026)
+
+    @property
+    def note(self) -> str:
+        """Opmerking voor het detailpaneel."""
+        parts = [self.remark] if self.new is None or self.status is not ScanStatus.OK else []
+        if self.imdb_from_series:
+            parts.append(IMDB_FROM_SERIES)
+        return "; ".join(p for p in parts if p)
+
+
+IMDB_FROM_SERIES = "IMDb-ID van de serie gebruikt (geen eigen ID gevonden)"
 
 
 @dataclass(frozen=True)
@@ -76,7 +88,8 @@ def _year(aired: str | None) -> int | None:
     return int(aired[:4]) if aired and aired[:4].isdigit() else None
 
 
-def _episode(series_title: str, season: int, result, by_number: dict[int, EpisodeLine], by_tvdb: dict, video_stem_subs) -> EpisodeProposal:
+def _episode(series_title: str, season: int, result, by_number: dict[int, EpisodeLine], by_tvdb: dict, video_stem_subs,
+             series_imdb: str | None = None) -> EpisodeProposal:
     lines = [by_tvdb[t] for t in result.tvdb_ids if t in by_tvdb] or [by_number[n] for n in result.parsed.episodes if n in by_number]
     if result.status is ScanStatus.ERROR or not lines:
         return EpisodeProposal(result.name, None, result.status, result.remark or "geen aflevering gevonden")
@@ -85,13 +98,15 @@ def _episode(series_title: str, season: int, result, by_number: dict[int, Episod
     title = " + ".join(dict.fromkeys(titles)) or None
     first = lines[0]
     ext = os.path.splitext(result.name)[1]
+    imdb = first.ids.get("imdb")
+    from_series = imdb is None and series_imdb is not None
     new = episode_file_name(
         series_title, season, [ln.number for ln in lines], title, _year(first.aired),
-        first.ids.get("imdb"), first.ids.get("tvdb"), ext, result.parsed.part, result.parsed.cut,
+        imdb or series_imdb, first.ids.get("tvdb"), ext, result.parsed.part, result.parsed.cut,
     )
     stem, new_stem = os.path.splitext(result.name)[0], os.path.splitext(new)[0]
     subs = tuple((sub, new_stem + suffix) for sub in video_stem_subs if (suffix := subtitle_suffix(sub, stem)) is not None)
-    return EpisodeProposal(result.name, new, result.status, result.remark, subs)
+    return EpisodeProposal(result.name, new, result.status, result.remark, subs, from_series)
 
 
 def lookup_season(
@@ -128,8 +143,12 @@ def lookup_season(
     lines = tuple(episodes.lines) + tuple(episodes.extras)
     by_number = {ln.number: ln for ln in lines}
     by_tvdb = {ln.ids.get("tvdb"): ln for ln in lines if ln.ids.get("tvdb")}
-    proposals = tuple(_episode(series.title, number, r, by_number, by_tvdb, details.subtitle_files) for r in results)
+    proposals = tuple(_episode(series.title, number, r, by_number, by_tvdb, details.subtitle_files, series.ids.imdb)
+                      for r in results)
     notes: list[str] = []
+    borrowed = sum(1 for p in proposals if p.imdb_from_series)
+    if borrowed:
+        notes.append(f"{borrowed} {'aflevering' if borrowed == 1 else 'afleveringen'} zonder eigen IMDb-ID: IMDb-ID van de serie gebruikt")
     if tvdb_season is None:
         notes.append("geen TVDB-seizoen-ID gevonden")
     if cov.missing:
