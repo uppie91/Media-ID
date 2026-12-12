@@ -20,12 +20,9 @@ import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from media_tools.domain.folder_names import FolderRole, ScannedFolder, parse_folder_name
+from media_tools.domain.folder_names import DEFAULT_SUBTITLE_EXTS, DEFAULT_VIDEO_EXTS, FolderRole, ScannedFolder, parse_folder_name
 from media_tools.domain.models import CancelToken
 
-VIDEO_EXTENSIONS = frozenset(
-    ".mkv .mk3d .mp4 .m4v .avi .mov .wmv .mpg .mpeg .ts .m2ts .mts .vob .iso .webm .flv .ogv .divx .xvid .3gp".split()
-)
 DISC_FOLDERS = {"bdmv", "video_ts"}
 SKIP_PREFIXES = (".", "@", "#", "$", "~")
 SKIP_NAMES = {"system volume information", "recycle.bin", "lost+found"}
@@ -50,8 +47,20 @@ def list_entries(path: str) -> list[Entry]:
     return sorted(found, key=lambda e: e.name.casefold())
 
 
-def is_video(name: str) -> bool:
-    return os.path.splitext(name)[1].casefold() in VIDEO_EXTENSIONS
+def _ext(name: str) -> str:
+    return os.path.splitext(name)[1].casefold()
+
+
+@dataclass(frozen=True)
+class _Ctx:
+    max_depth: int
+    cancel: CancelToken | None
+    listdir: Callable[[str], list[Entry]]
+    video: frozenset[str]
+    subtitle: frozenset[str]
+
+    def is_video(self, name: str) -> bool:
+        return _ext(name) in self.video
 
 
 def scan_media(
@@ -59,55 +68,61 @@ def scan_media(
     max_depth: int = DEFAULT_DEPTH,
     cancel: CancelToken | None = None,
     listdir: Callable[[str], list[Entry]] = list_entries,
+    video_exts: tuple[str, ...] = DEFAULT_VIDEO_EXTS,
+    subtitle_exts: tuple[str, ...] = DEFAULT_SUBTITLE_EXTS,
 ) -> Iterator[ScannedFolder]:
-    """Geef alle mediamappen, losse bestanden, lege mappen en groeperingsmappen onder ``root``."""
+    """Geef alle mediamappen, losse bestanden, lege mappen en groeperingsmappen onder ``root``.
+
+    ``video_exts`` bepalen of een map een film-/seizoensmap is; ``subtitle_exts`` worden alleen geteld."""
+    ctx = _Ctx(max_depth, cancel, listdir, frozenset(e.casefold() for e in video_exts), frozenset(e.casefold() for e in subtitle_exts))
     label = os.path.basename(root.rstrip("\\/")) or root
     try:
         entries = listdir(root)
     except OSError as exc:
         yield ScannedFolder(root, label, "", error=_reason(exc), role=FolderRole.ERROR)
         return
-    yield from _group_content(entries, "", 1, max_depth, cancel, listdir)
+    yield from _group_content(entries, "", 1, ctx)
 
 
 def _join(prefix: str, name: str) -> str:
     return f"{prefix}{os.sep}{name}" if prefix else name
 
 
-def _group_content(entries, prefix, depth, max_depth, cancel, listdir) -> Iterator[ScannedFolder]:
+def _group_content(entries, prefix, depth, ctx: _Ctx) -> Iterator[ScannedFolder]:
     """Inhoud van het scanpad of van een groeperingsmap."""
     for entry in entries:
-        if cancel is not None and cancel.cancelled:
+        if ctx.cancel is not None and ctx.cancel.cancelled:
             return
         relative = _join(prefix, entry.name)
         if not entry.is_dir:
-            if is_video(entry.name):
+            if ctx.is_video(entry.name):
                 stem = os.path.splitext(entry.name)[0]
                 yield ScannedFolder(entry.path, entry.name, relative, parse_folder_name(stem), role=FolderRole.FILE)
             continue
-        yield from _folder(entry, relative, depth, max_depth, cancel, listdir)
+        yield from _folder(entry, relative, depth, ctx)
 
 
-def _folder(entry: Entry, relative, depth, max_depth, cancel, listdir) -> Iterator[ScannedFolder]:
+def _folder(entry: Entry, relative, depth, ctx: _Ctx) -> Iterator[ScannedFolder]:
     parsed = parse_folder_name(entry.name)
     try:
-        children = listdir(entry.path)
+        children = ctx.listdir(entry.path)
     except OSError as exc:
         yield ScannedFolder(entry.path, entry.name, relative, parsed, error=_reason(exc), role=FolderRole.ERROR)
         return
-    videos = sum(1 for c in children if not c.is_dir and is_video(c.name))
+    videos = sum(1 for c in children if not c.is_dir and ctx.is_video(c.name))
+    subtitles = sum(1 for c in children if not c.is_dir and _ext(c.name) in ctx.subtitle)
     disc = any(c.is_dir and c.name.casefold() in DISC_FOLDERS for c in children)
     if (videos or disc) and parsed.year_range is None:
-        yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.MEDIA, videos=videos)
+        yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.MEDIA, videos=videos, subtitles=subtitles)
         return
     if not any(c.is_dir for c in children) and not videos:
         yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.EMPTY)
         return
-    if depth >= max_depth:
-        yield ScannedFolder(entry.path, entry.name, relative, parsed, error=f"dieper dan {max_depth} niveaus, niet verder gezocht",
+    if depth >= ctx.max_depth:
+        yield ScannedFolder(entry.path, entry.name, relative, parsed, error=f"dieper dan {ctx.max_depth} niveaus, niet verder gezocht",
                             role=FolderRole.ERROR)
         return
-    content = list(_group_content(children, relative, depth + 1, max_depth, cancel, listdir))
+    content = list(_group_content(children, relative, depth + 1, ctx))
     if not any(c.role in (FolderRole.MEDIA, FolderRole.FILE, FolderRole.ERROR) for c in content):
         # alleen (lege) submappen zonder video: meld de map één keer als leeg
         yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.EMPTY)

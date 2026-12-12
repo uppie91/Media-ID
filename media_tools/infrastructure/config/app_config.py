@@ -8,9 +8,12 @@ de paden per computer verschillen. Voorbeeld::
         "films":  ["\\\\\\\\RASNAS\\\\Films-on-RasNas12"],
         "3d":     ["\\\\\\\\RASNAS\\\\3D-on-RasNas12"],
         "series": ["\\\\\\\\RASNAS\\\\TVShows-on-RasNas12"]
-      }
+      },
+      "video_exts": ".mkv,.mp4,.m4v,.avi,...",
+      "subtitle_exts": ".srt,.sub,.idx,.ass,.ssa"
     }
 
+Ontbreken ``video_exts``/``subtitle_exts``, dan gelden de standaardlijsten.
 (In JSON moet elke backslash dubbel: ``\\\\RASNAS\\Films`` wordt ``"\\\\\\\\RASNAS\\\\Films"``.)
 """
 
@@ -22,11 +25,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from media_tools.domain.folder_names import DEFAULT_SUBTITLE_EXTS, DEFAULT_VIDEO_EXTS, parse_extensions
 from media_tools.infrastructure.config.credentials import application_dir
 
 CONFIG_FILE_NAME = "config.json"
 MEDIA_KINDS = ("films", "3d", "series")
-TEMPLATE = {"media": {kind: [] for kind in MEDIA_KINDS}}
+TEMPLATE = {
+    "media": {kind: [] for kind in MEDIA_KINDS},
+    "video_exts": ",".join(DEFAULT_VIDEO_EXTS),
+    "subtitle_exts": ",".join(DEFAULT_SUBTITLE_EXTS),
+}
 
 
 class ConfigError(Exception):
@@ -36,6 +44,8 @@ class ConfigError(Exception):
 @dataclass(frozen=True)
 class AppConfig:
     media: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    video_exts: tuple[str, ...] = DEFAULT_VIDEO_EXTS        # bepalen welke mappen film-/seizoensmappen zijn
+    subtitle_exts: tuple[str, ...] = DEFAULT_SUBTITLE_EXTS  # ondertitels: tellen niet als video
 
     def paths(self, kind: str) -> tuple[str, ...]:
         return self.media.get(kind, ())
@@ -58,9 +68,23 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         raise ConfigError(f"{path} is geen geldige JSON (regel {exc.lineno}, kolom {exc.colno}){hint}") from None
     except OSError as exc:
         raise ConfigError(f"{path} kan niet worden gelezen: {exc.strerror}") from None
-    media = raw.get("media") if isinstance(raw, dict) else None
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: verwacht een JSON-object {{...}}")
+    exts = {}
+    for key, default in (("video_exts", DEFAULT_VIDEO_EXTS), ("subtitle_exts", DEFAULT_SUBTITLE_EXTS)):
+        value = raw.get(key)
+        if value is None:
+            exts[key] = default
+            continue
+        if not isinstance(value, (str, list)) or (isinstance(value, list) and not all(isinstance(v, str) for v in value)):
+            raise ConfigError(f'{path}: {key} moet een tekst zijn zoals ".mkv,.mp4" of een lijst')
+        exts[key] = parse_extensions(value) or default
+    overlap = set(exts["video_exts"]) & set(exts["subtitle_exts"])
+    if overlap:
+        raise ConfigError(f"{path}: {', '.join(sorted(overlap))} staat zowel in video_exts als in subtitle_exts; ondertitels horen alleen in subtitle_exts")
+    media = raw.get("media")
     if media is None:
-        return AppConfig()
+        return AppConfig(**exts)
     if not isinstance(media, dict):
         raise ConfigError(f"{path}: 'media' moet een object zijn met lijsten van paden")
     parsed: dict[str, tuple[str, ...]] = {}
@@ -69,7 +93,7 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             raise ConfigError(f"{path}: media.{kind} moet een pad of een lijst met paden zijn")
         parsed[str(kind)] = tuple(v for v in values if v.strip())
-    return AppConfig(parsed)
+    return AppConfig(parsed, **exts)
 
 
 def write_config_template(path: Path) -> bool:
