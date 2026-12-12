@@ -15,6 +15,7 @@ from media_tools.application.services.folder_identification import ScanStatus
 from media_tools.application.services.identification_service import (
     IdentificationService,
 )
+from media_tools.domain.folder_names import parse_folder_name
 from media_tools.domain.target_names import (
     movie_file_name,
     movie_folder_name,
@@ -30,7 +31,7 @@ from tests.unit.test_identification import KEYS, asterix_transport
 def test_doelnamen_volgens_voorbeeld() -> None:
     assert movie_folder_name("Ballerina", 2025, "tt7181546") == "Ballerina (2025) [imdbid-tt7181546]"
     assert movie_file_name("Ballerina", 2025, "tt7181546", ".MKV") == "Ballerina (2025) [imdbid-tt7181546].mkv"
-    assert series_folder_name("Bones", 2005, "tt0460627") == "Bones (2005) {imdb-tt0460627}"
+    assert series_folder_name("Bones", 2005, "tt0460627") == "Bones (2005) [imdbid-tt0460627]"
     assert movie_folder_name("Ballerina", 2025, None) == "Ballerina (2025)"
 
 
@@ -44,7 +45,7 @@ def test_naamcontrole() -> None:
     assert name_problems("Atomic Blonde") == ["geen jaartal", "geen IMDb-ID"]
     assert name_problems("Heat (1995)") == ["geen IMDb-ID"]
     assert name_problems("Heat (1995) {imdb-tt0113277}")[0].startswith("opmaak wijkt af")
-    assert name_problems("Bones (2005) {imdb-tt0460627}", series=True) == []
+    assert name_problems("Bones (2005) [imdbid-tt0460627]") == []
 
 
 def _film(tmp_path: Path, folder: str, *files: str) -> Path:
@@ -74,6 +75,10 @@ def test_inspect_genre_serie_en_seizoen(tmp_path: Path) -> None:
     assert inspect_folder("films", "root", str(tmp_path), 0, list_entries).type is FolderType.GROUP
     serie = inspect_folder("series", "Bones (2005)", "x", 1, list_entries)
     assert serie.type is FolderType.SERIES and serie.problems == ("geen IMDb-ID",)
+    # bestaande seriemappen met accolades worden herkend, maar krijgen het nieuwe formaat
+    oud = inspect_folder("series", "Bones (2005) {imdb-tt0460627}", "x", 1, list_entries)
+    assert oud.problems[0].startswith("opmaak wijkt af")
+    assert parse_folder_name("Bones (2005) {imdb-tt0460627}").ids.imdb == "tt0460627"
     assert inspect_folder("series", "Season 01", "x", 2, list_entries).type is FolderType.SEASON
 
 

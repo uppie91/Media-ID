@@ -85,7 +85,7 @@ def inspect_folder(
         return FolderDetails(library, name, path, FolderType.GROUP)
     if library == "series":
         if depth == 1:
-            return FolderDetails(library, name, path, FolderType.SERIES, problems=tuple(name_problems(name, series=True)))
+            return FolderDetails(library, name, path, FolderType.SERIES, problems=tuple(name_problems(name)))
         return FolderDetails(library, name, path, FolderType.SEASON)
     exts = {e.casefold() for e in video_exts}
     entries = list(listdir(path))
