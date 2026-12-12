@@ -128,6 +128,12 @@ hernoemd of geschreven. Hetzelfde mechanisme voor `films`, `3d` en `series`:
   jaar en het aantal video's naast het aantal afleveringen (bij seizoen 0 alleen echte specials). Dubbele
   seizoennummers geven `FOUT`, onbekende seizoenen `NIET GEVONDEN`, seizoenen zonder map `ONTBREEKT`. Staat er een ID
   in de naam van de seriemap (`{imdb-tt…}`, `[tvdbid-…]`), dan wordt de serie daarmee opgezocht.
+- `scan afleveringen "<seizoensmap>" [--seizoen N] [--volgorde ...]`: per videobestand seizoen, aflevering(en)
+  en titel uit de naam (`S01E01`, `1x01`, `Episode 5`, dubbele afleveringen `S01E01E02`/`S01E01-E02`/`S01E01-02`,
+  delen `(1)`/`Part 1`, cuts, specials `S00E05` of een datum) naast de officiële titel en het TVDB-afleverings-ID.
+  `{tvdbep-…}` en `{imdb-…}` in de naam worden gecontroleerd (bij een verkeerd tvdbep: bij welke aflevering het wél
+  hoort), ondertitels (`.nl.srt`, `.en.forced.srt`) worden aan hun video gekoppeld. Onderaan: welke afleveringen
+  ontbreken of dubbel zijn. Bij `scan series --seizoenen` worden zo ook afleveringsnummers geteld in plaats van bestanden.
 - Welke bestanden video of ondertitel zijn, staat in `config.json`: `"video_exts": ".mkv,.mp4,..."` en
   `"subtitle_exts": ".srt,.sub,.idx,.ass,.ssa"` (zonder deze regels gelden die standaardlijsten). Een map met alleen
   ondertitels is geen film- of seizoensmap.

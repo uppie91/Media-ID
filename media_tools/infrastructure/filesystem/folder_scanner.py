@@ -113,7 +113,11 @@ def _folder(entry: Entry, relative, depth, ctx: _Ctx) -> Iterator[ScannedFolder]
     subtitles = sum(1 for c in children if not c.is_dir and _ext(c.name) in ctx.subtitle)
     disc = any(c.is_dir and c.name.casefold() in DISC_FOLDERS for c in children)
     if (videos or disc) and parsed.year_range is None:
-        yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.MEDIA, videos=videos, subtitles=subtitles)
+        yield ScannedFolder(
+            entry.path, entry.name, relative, parsed, role=FolderRole.MEDIA, videos=videos, subtitles=subtitles,
+            video_names=tuple(c.name for c in children if not c.is_dir and ctx.is_video(c.name)),
+            subtitle_names=tuple(c.name for c in children if not c.is_dir and _ext(c.name) in ctx.subtitle),
+        )
         return
     if not any(c.is_dir for c in children) and not videos:
         yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.EMPTY, subtitles=subtitles,
@@ -148,3 +152,37 @@ def _other_exts(children: list[Entry]) -> tuple[str, ...]:
             ext = _ext(c.name) or "(geen extensie)"
             counts[ext] = counts.get(ext, 0) + 1
     return tuple(f"{e} x{n}" if n > 1 else e for e, n in sorted(counts.items()))
+
+
+def list_media_files(
+    folder: str,
+    video_exts: tuple[str, ...] = DEFAULT_VIDEO_EXTS,
+    subtitle_exts: tuple[str, ...] = DEFAULT_SUBTITLE_EXTS,
+    depth: int = 1,
+    listdir: Callable[[str], list[Entry]] = list_entries,
+) -> tuple[list[Entry], list[Entry]]:
+    """Video- en ondertitelbestanden in ``folder`` en (``depth``) submappen daaronder. Alleen namen.
+    Geeft (video's, ondertitels); een onleesbare submap wordt overgeslagen, een onleesbare ``folder`` geeft OSError."""
+    video = {e.casefold() for e in video_exts}
+    subtitle = {e.casefold() for e in subtitle_exts}
+    videos: list[Entry] = []
+    subtitles: list[Entry] = []
+
+    def walk(path: str, level: int, required: bool) -> None:
+        try:
+            entries = listdir(path)
+        except OSError:
+            if required:
+                raise
+            return
+        for e in entries:
+            if e.is_dir:
+                if level < depth:
+                    walk(e.path, level + 1, False)
+            elif _ext(e.name) in video:
+                videos.append(e)
+            elif _ext(e.name) in subtitle:
+                subtitles.append(e)
+
+    walk(folder, 0, True)
+    return videos, subtitles

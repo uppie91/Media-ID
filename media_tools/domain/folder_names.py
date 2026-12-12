@@ -118,6 +118,8 @@ class ScannedFolder:
     videos: int = 0  # aantal videobestanden direct in deze map
     subtitles: int = 0  # aantal ondertitelbestanden direct in deze map
     other_exts: tuple[str, ...] = ()  # lege map: extensies van de bestanden die er wél staan (ter controle)
+    video_names: tuple[str, ...] = ()  # mediamap: namen van de videobestanden (alleen namen)
+    subtitle_names: tuple[str, ...] = ()
 
 
 def _strip_ids(text: str) -> tuple[str, ProviderIds]:
