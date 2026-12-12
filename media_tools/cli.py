@@ -22,6 +22,7 @@ Voorbeelden::
     media-id query afleveringen --imdb tt0903747 --seizoen 1
     media-id scan films --max 20                            (mappen uit config.json; alleen-lezen)
     media-id scan series --seizoenen --max 5                (seizoensmappen met seizoen-ID's)
+    media-id scan afleveringen "Buck Rogers" --seizoen 1               (serie zoeken in de seriepaden uit config.json)
     media-id scan afleveringen "\\\\RASNAS\\TVShows-on-RasNas12\\Bones (2005)\\Bones Season 01"   (bestanden vs TVDB)
     media-id scan films --pad "\\\\RASNAS\\Films-on-RasNas12" --csv films.csv
 """
@@ -95,7 +96,9 @@ def _parser() -> argparse.ArgumentParser:
     sc = sub.add_parser("scan", help="scan mediamappen (alleen-lezen) en zoek per map de ID's")
     sc.add_argument("soort", choices=["films", "3d", "series", "afleveringen"],
                     help="films/3d/series: paden uit config.json; afleveringen: één seizoensmap (geef de map op)")
-    sc.add_argument("map", nargs="?", help="afleveringen: de seizoensmap, bijv. \"\\\\RASNAS\\TVShows-on-RasNas12\\Bones (2005)\\Bones Season 01\"")
+    sc.add_argument("map", nargs="?",
+                    help='afleveringen: (een deel van) de serienaam, bijv. "Buck Rogers", of het volledige pad van een serie- of seizoensmap')
+    sc.add_argument("--keuze", type=int, help="afleveringen: kies nummer N uit de lijst met gevonden series zonder te vragen")
     sc.add_argument("--seizoen", type=int, help="afleveringen: seizoennummer als het niet uit de mapnaam te halen is")
     sc.add_argument("--pad", action="append", help="scan dit pad in plaats van de paden uit config.json (mag vaker)")
     sc.add_argument("--max", type=int, help="zoek alleen de eerste N films/series op (handig om te testen)")
@@ -727,7 +730,7 @@ def main(
         if args.soort == "afleveringen":
             scan_paths = [args.map] if args.map else list(args.pad or [])
             if len(scan_paths) != 1:
-                print('Fout: geef precies één seizoensmap op, bijv. media-id scan afleveringen "\\\\RASNAS\\...\\Season 01"', file=sys.stderr)
+                print('Fout: geef een serienaam of één map op, bijv. media-id scan afleveringen "Buck Rogers" --seizoen 1', file=sys.stderr)
                 return 2
         else:
             scan_paths = list(args.pad) if args.pad else list(app_config.paths(args.soort))
@@ -750,7 +753,9 @@ def main(
         if args.soort == "afleveringen":
             from media_tools.cli_episodes import run_episode_scan
 
-            return run_episode_scan(args, scan_paths[0], service, out, app_config)
+            if ask is None and sys.stdin.isatty() and out is sys.stdout:
+                ask = input
+            return run_episode_scan(args, scan_paths[0], service, out, app_config, ask)
         from media_tools.cli_scan import run_scan
 
         return run_scan(args, scan_paths, service, out, app_config)

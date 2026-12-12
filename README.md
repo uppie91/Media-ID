@@ -128,7 +128,9 @@ hernoemd of geschreven. Hetzelfde mechanisme voor `films`, `3d` en `series`:
   jaar en het aantal video's naast het aantal afleveringen (bij seizoen 0 alleen echte specials). Dubbele
   seizoennummers geven `FOUT`, onbekende seizoenen `NIET GEVONDEN`, seizoenen zonder map `ONTBREEKT`. Staat er een ID
   in de naam van de seriemap (`{imdb-tt…}`, `[tvdbid-…]`), dan wordt de serie daarmee opgezocht.
-- `scan afleveringen "<seizoensmap>" [--seizoen N] [--volgorde ...]`: per videobestand seizoen, aflevering(en)
+- `scan afleveringen "Buck Rogers" --seizoen 1`: zoekt de serie op naam in de seriepaden uit config.json (meerdere
+  treffers: keuzelijst, of `--keuze N`); zonder `--seizoen` een genummerde lijst van de seizoensmappen. Een volledig pad
+  van een serie- of seizoensmap mag ook. Per videobestand seizoen, aflevering(en)
   en titel uit de naam (`S01E01`, `1x01`, `Episode 5`, dubbele afleveringen `S01E01E02`/`S01E01-E02`/`S01E01-02`,
   delen `(1)`/`Part 1`, cuts, specials `S00E05` of een datum) naast de officiële titel en het TVDB-afleverings-ID.
   `{tvdbep-…}` en `{imdb-…}` in de naam worden gecontroleerd (bij een verkeerd tvdbep: bij welke aflevering het wél

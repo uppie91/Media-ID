@@ -9,6 +9,7 @@ Er wordt niets hernoemd; dat is een latere stap met preview en bevestiging.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -150,7 +151,8 @@ def check_episode_files(
             remarks.append(f"nummer via uitzenddatum {parsed.aired}")
         numbers_per_file[path] = numbers
         subs = tuple(
-            " ".join([s.language or "?", *s.flags]) for s in parsed_subs if subtitle_belongs_to(s, name)
+            " ".join([s.language or os.path.splitext(s.raw)[1].lstrip(".").lower() or "?", *s.flags])
+            for s in parsed_subs if subtitle_belongs_to(s, name)
         )
         if not numbers:
             results.append(EpisodeFileResult(name, path, parsed, ScanStatus.ERROR, subtitles=subs, remark="geen afleveringsnummer in de naam"))

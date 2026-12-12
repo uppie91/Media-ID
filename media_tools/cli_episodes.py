@@ -23,7 +23,14 @@ from media_tools.cli_scan import _print_table
 from media_tools.domain.episode_names import parse_subtitle_filename, subtitle_belongs_to
 from media_tools.domain.folder_names import DEFAULT_SUBTITLE_EXTS, DEFAULT_VIDEO_EXTS, FolderRole, ScannedFolder, parse_folder_name, season_number_from_folder
 from media_tools.domain.models import LookupStatus, MediaKind, ProviderName, SeasonOrder
-from media_tools.infrastructure.filesystem.folder_scanner import list_media_files
+from media_tools.infrastructure.filesystem.folder_scanner import find_series_folders, list_media_files, season_folders
+
+
+def _has_season_dirs(path: str) -> bool:
+    try:
+        return bool(season_folders(path))
+    except OSError:
+        return False
 
 HEADERS = ("Bestand", "S", "Afl.", "Titel in naam", "Titel bij TVDB", "tvdbep", "Ondert.", "Status", "Opmerking")
 
@@ -44,13 +51,93 @@ def _row(r) -> tuple[str, ...]:
     )
 
 
-def run_episode_scan(args: argparse.Namespace, folder: str, service: MetadataQueryService, out: TextIO, config=None) -> int:
-    folder = folder.rstrip("\\/") or folder
-    name = os.path.basename(folder)
-    number = args.seizoen if args.seizoen is not None else season_number_from_folder(name)
-    if number is None:
-        print(f"Fout: geen seizoennummer in '{name}'. Geef het op met --seizoen N.", file=sys.stderr)
+def _ask_number(prompt: str, count: int, preset: int | None, out: TextIO, ask, hint: str) -> int | None:
+    if preset is not None:
+        choice = preset
+    elif ask is None:
+        print(hint, file=out)
+        return None
+    else:
+        answer = ask(f"{prompt} (1-{count}, Enter = stoppen): ").strip()
+        if not answer:
+            print("Niets gekozen.", file=out)
+            return None
+        if not answer.isdigit():
+            print(f"'{answer}' is geen nummer.", file=out)
+            return None
+        choice = int(answer)
+    if not 1 <= choice <= count:
+        print(f"Nummer {choice} bestaat niet (kies 1-{count}).", file=out)
+        return None
+    return choice
+
+
+def _resolve(args, target: str, config, out: TextIO, ask) -> tuple[str, int] | None:
+    """Van serienaam, seriemap of seizoensmap naar (seizoensmap, seizoennummer). ``None``: niets gekozen/fout."""
+    target = target.rstrip("\\/") or target
+    if os.path.isdir(target):
+        number = season_number_from_folder(os.path.basename(target))
+        if number is not None:  # een seizoensmap
+            return target, args.seizoen if args.seizoen is not None else number
+        if not _has_season_dirs(target):  # map zonder seizoensmappen: dan moet het seizoen erbij
+            if args.seizoen is None:
+                print(f"Fout: geen seizoennummer in '{os.path.basename(target)}'. Geef het op met --seizoen N.", file=sys.stderr)
+                return None
+            return target, args.seizoen
+        series_path = target
+    else:
+        roots = config.paths("series") if config is not None else ()
+        if not roots:
+            print(f"Fout: '{target}' is geen map, en er staan geen seriepaden (media.series) in config.json om in te zoeken.", file=sys.stderr)
+            return None
+        matches = find_series_folders(roots, target)
+        if not matches:
+            print(f"Geen seriemap gevonden met '{target}' in de naam (gezocht in {', '.join(roots)}).", file=out)
+            return None
+        if len(matches) == 1:
+            series_path = matches[0].path
+        else:
+            print(f"Seriemappen met '{target}' in de naam:\n", file=out)
+            for nr, m in enumerate(matches, 1):
+                print(f"  {nr:>3}  {m.name}", file=out)
+            print(file=out)
+            choice = _ask_number("Welke serie?", len(matches), args.keuze, out, ask, "Kies met --keuze N.")
+            if choice is None:
+                return None
+            series_path = matches[choice - 1].path
+    try:
+        seasons = season_folders(series_path)
+    except OSError as exc:
+        print(f"Fout: {series_path} kan niet worden gelezen: {exc.strerror or exc}", file=sys.stderr)
+        return None
+    if not seasons:
+        print(f"Geen seizoensmappen in {os.path.basename(series_path)}.", file=out)
+        return None
+    if args.seizoen is not None:
+        hits = [e for n, e in seasons if n == args.seizoen]
+        if len(hits) != 1:
+            what = "geen" if not hits else f"{len(hits)}"
+            print(f"Seizoen {args.seizoen}: {what} mappen in {os.path.basename(series_path)}"
+                  + ("" if hits else f" (wel: {', '.join(str(n) for n, _ in seasons)})"), file=out)
+            return None
+        return hits[0].path, args.seizoen
+    print(f"Seizoensmappen van {os.path.basename(series_path)}:\n", file=out)
+    for nr, (n, e) in enumerate(seasons, 1):
+        print(f"  {nr:>3}  seizoen {n:<3} {e.name}", file=out)
+    print(file=out)
+    choice = _ask_number("Welk seizoen? (volgnummer)", len(seasons), None, out, ask, "Kies een seizoen met --seizoen N.")
+    if choice is None:
+        return None
+    print(file=out)
+    n, e = seasons[choice - 1]
+    return e.path, n
+
+
+def run_episode_scan(args: argparse.Namespace, target: str, service: MetadataQueryService, out: TextIO, config=None, ask=None) -> int:
+    resolved = _resolve(args, target, config, out, ask)
+    if resolved is None:
         return 2
+    folder, number = resolved
     order = SeasonOrder(args.volgorde)
     video_exts = config.video_exts if config is not None else DEFAULT_VIDEO_EXTS
     subtitle_exts = config.subtitle_exts if config is not None else DEFAULT_SUBTITLE_EXTS
