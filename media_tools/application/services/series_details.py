@@ -35,7 +35,11 @@ from media_tools.domain.models import (
     ProviderName,
     SeasonOrder,
 )
-from media_tools.domain.target_names import episode_file_name, season_folder_name
+from media_tools.domain.target_names import (
+    episode_file_name,
+    season_folder_name,
+    series_folder_name,
+)
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class SeasonProposal:
     season_year: int | None = None
     tvdb_season: int | None = None
     folder_name: str | None = None
+    series_folder_name: str | None = None  # voorstel voor de hoofdmap van de serie
     episodes: tuple[EpisodeProposal, ...] = ()
     notes: tuple[str, ...] = field(default_factory=tuple)
 
@@ -113,6 +118,7 @@ def lookup_season(
     tvdb_season = season.ids.get(ProviderName.TVDB)
     season_year = episodes.year or series.year
     folder_name = season_folder_name(series.title, number, season_year, series.ids.imdb, tvdb_season)
+    series_name_new = series_folder_name(series.title, series.year, series.ids.imdb)
     provider = "tvdb" if ProviderName.TVDB in season.ids else next((p.value for p in season.ids), "provider")
     results, cov = check_episode_files(
         [(v, join(details.path, v)) for v in details.video_files], list(details.subtitle_files), number,
@@ -132,7 +138,8 @@ def lookup_season(
         notes.append(f"{without} {'bestand' if without == 1 else 'bestanden'} zonder voorstel")
     status = ScanStatus.OK if not without and tvdb_season is not None else ScanStatus.CHECK
     return SeasonProposal(status, cov.summary(), **base, season_year=season_year,
-                          tvdb_season=tvdb_season, folder_name=folder_name, episodes=proposals, notes=tuple(notes))
+                          tvdb_season=tvdb_season, folder_name=folder_name, series_folder_name=series_name_new,
+                          episodes=proposals, notes=tuple(notes))
 
 
 def season_rename_ops(details: FolderDetails, proposal: SeasonProposal) -> tuple[list[RenameOp], list[str]]:
@@ -146,6 +153,10 @@ def season_rename_ops(details: FolderDetails, proposal: SeasonProposal) -> tuple
         ops.append(RenameOp("aflevering", join(details.path, ep.video), join(details.path, ep.new)))
         for old, new in ep.subtitles:
             ops.append(RenameOp("ondertitel", join(details.path, old), join(details.path, new)))
+    series_path = parent_of(details.path)
     if proposal.folder_name:
-        ops.append(RenameOp("seizoen", details.path, join(parent_of(details.path), proposal.folder_name)))
+        ops.append(RenameOp("seizoen", details.path, join(series_path, proposal.folder_name)))
+    if proposal.series_folder_name:
+        # de hoofdmap van de serie als allerlaatste (de paden hierboven liggen erin)
+        ops.append(RenameOp("serie", series_path, join(parent_of(series_path), proposal.series_folder_name)))
     return ops, notes

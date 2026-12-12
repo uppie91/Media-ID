@@ -270,6 +270,7 @@ def test_seizoensmap_voorstel_met_afleveringen_alleen_voorbeeld(qtbot, tmp_path)
     proposal = SeasonProposal(
         ScanStatus.OK, "", "Bones", 2005, "tt0460627", 1, 2005, 12345,
         "Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-12345]",
+        "Bones (2005) [imdbid-tt0460627]",
         (EpisodeProposal("bones.s01e01.mkv", new_ep, ScanStatus.OK, "", (("bones.s01e01.nl.srt", new_ep[:-4] + ".nl.srt"),)),),
     )
     renamer = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
@@ -287,11 +288,13 @@ def test_seizoensmap_voorstel_met_afleveringen_alleen_voorbeeld(qtbot, tmp_path)
     assert panel.ed_proposal.text() == "Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-12345]"
     assert panel.episodes.item(0, 1).text() == new_ep
     assert "afleveringsnaam niet juist" in panel.lbl_status.text()
+    assert "seriemap wijkt af" in panel.lbl_status.text()
+    assert "Voorstel seriemap: Bones (2005) [imdbid-tt0460627]" in panel.lbl_remark.text()
     assert panel.btn_rename.isEnabled()
 
     panel.btn_rename.click()
     qtbot.waitUntil(lambda: len(previews) == 1)
     ops, problems, can_execute = previews[0]
-    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "seizoen"] and problems == []
+    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "seizoen", "serie"] and problems == []
     assert can_execute is False  # series: alleen voorbeeld
     assert (season_dir / "bones.s01e01.mkv").exists() and renamer.log.entries() == []

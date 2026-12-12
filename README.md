@@ -53,6 +53,7 @@ Klik je een **seizoensmap** aan, dan zie je de mapnaam en alle afleveringen. *Vo
 zoekt de serie (bovenliggende map), het seizoen en de afleveringen op en stelt voor:
 `Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-…]` voor de map en
 `Bones - S01E01 - Pilot - (2005) - [imdbid-tt…] - [tvdbep-…].mkv` per aflevering (ondertitels gaan mee).
+Ook de hoofdmap van de serie wordt gecontroleerd (`Bones (2005) [imdbid-tt0460627]`) en gaat als laatste stap mee.
 *Hernoemen* toont het voorbeeld; uitvoeren voor series staat nog uit.
 
 ## Metadata opvragen vanaf de commandline
