@@ -45,7 +45,7 @@ def parse_extensions(value: str | list[str] | tuple[str, ...]) -> tuple[str, ...
 
 # 'Season 01' mag ook midden in de naam staan: 'Battlestar Galactica Season 01 (2004) {imdb-...}'
 _SEASON_NUMBER = re.compile(
-    r"(?<![^\W_])(?:season|seizoen|series|serie|staffel|saison|temporada|stagione|sezon)[\s._-]*(\d{1,3})(?!\d)",
+    r"(?<![^\W_])(?:season|seizoen|seisoen|series|serie|staffel|saison|temporada|stagione|sezon)[\s._-]*(\d{1,3})(?!\d)",
     re.IGNORECASE,
 )
 _SHORT_SEASON = re.compile(r"(?<![^\W_])s(\d{1,3})(?![\de])(?![^\W_])", re.IGNORECASE)  # 'S01', niet 'S01E01'
@@ -62,9 +62,13 @@ def season_number_from_folder(name: str) -> int | None:
     ook met de serienaam ervoor: 'Battlestar Galactica Season 01 (2004) {imdb-...}' -> 1.
     ``None`` als de naam geen seizoen aanduidt (ook voor 'Extras')."""
     text, _ = _strip_ids(name.strip())
+    # een seizoennummer gaat voor: 'Special Ops Lioness - 2023 - Seizoen 1' is seizoen 1, geen specials
+    match = _SEASON_NUMBER.search(text)
+    if match:
+        return int(match.group(1))
     if _SPECIALS.search(text):
         return 0
-    match = _SEASON_NUMBER.search(text) or _SHORT_SEASON.search(text)
+    match = _SHORT_SEASON.search(text)
     return int(match.group(1)) if match else None
 
 _ID_PATTERNS = {

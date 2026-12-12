@@ -33,6 +33,7 @@ class ScanStatus(str, Enum):
     EMPTY = "LEEG"          # map zonder videobestanden
     SKIPPED = "OVERGESLAGEN"  # niet opgezocht (bijv. los afleveringsbestand)
     MISSING = "ONTBREEKT"   # seizoen bestaat bij de provider, maar er is geen map voor
+    NOT_AIRED = "NOG NIET UITGEZONDEN"  # seizoen bekend bij de provider, nog geen aflevering uitgezonden
 
 
 @dataclass(frozen=True)
@@ -88,10 +89,18 @@ def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
     """
     units: list[ScanUnit] = []
     series: dict[str, list[ScannedFolder]] = {}
+    # mappen met seizoensmappen eronder: een andere submap met video's daarin ('The Pretender Movies')
+    # hoort ook bij die serie en is geen eigen serie
+    series_dirs = {
+        os.path.dirname(e.path) for e in entries
+        if kind is MediaKind.SERIES and _season_like(e.name) and os.path.dirname(e.relative)
+    }
     for e in entries:
         if e.role is FolderRole.GROUP:
             continue
-        season_of_series = kind is MediaKind.SERIES and _season_like(e.name) and os.path.dirname(e.relative)
+        season_of_series = kind is MediaKind.SERIES and os.path.dirname(e.relative) and (
+            _season_like(e.name) or (e.role is FolderRole.MEDIA and os.path.dirname(e.path) in series_dirs)
+        )
         if e.role in (FolderRole.EMPTY, FolderRole.ERROR) and not (season_of_series and e.role is FolderRole.EMPTY):
             units.append(ScanUnit(e, identify=False))
         elif e.role is FolderRole.FILE:
@@ -113,7 +122,7 @@ def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
     for u in units:
         if u.note == "__serie__":
             seasons = tuple(series[u.folder.path])
-            n = sum(1 for s in seasons if not is_extras_folder(s.name))
+            n = sum(1 for s in seasons if season_number_from_folder(s.name) is not None)
             u = replace(u, folder=replace(u.folder, videos=sum(s.videos for s in seasons)),
                         note=f"{n} {'seizoen' if n == 1 else 'seizoenen'}", seasons=seasons)
         out.append(u)

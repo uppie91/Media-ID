@@ -163,7 +163,7 @@ def run_episode_scan(args: argparse.Namespace, target: str, service: MetadataQue
     episodes = EpisodeService(service).episodes(season)
     provider = "tvdb" if ProviderName.TVDB in season.ids else next((p.value for p in season.ids), "provider")
     results, cov = check_episode_files(
-        [(v.name, v.path) for v in videos], [s.name for s in subtitles], number, episodes.lines, series.ids.imdb, provider,
+        [(v.name, v.path) for v in videos], [s.name for s in subtitles], number, episodes.lines, series.ids.imdb, provider, episodes.extras,
     )
 
     if args.json:
@@ -180,7 +180,10 @@ def run_episode_scan(args: argparse.Namespace, target: str, service: MetadataQue
             ],
             "dekking": {"verwacht": len(cov.expected), "gevonden": len(set(cov.covered) & set(cov.expected)),
                         "ontbreekt": list(cov.missing), "dubbel": {str(k): v for k, v in cov.duplicates.items()},
-                        "onbekend": list(cov.extra), "zonder_nummer": cov.unparsed},
+                        "onbekend": list(cov.extra), "zonder_nummer": cov.unparsed,
+                        "dubbel_in_1_bestand": [list(x) for x in cov.in_one_file],
+                        "in_delen": {str(k): v for k, v in cov.in_parts.items()},
+                        "nog_niet_uitgezonden": list(cov.not_aired), "specials_in_map": list(cov.specials_here)},
         }
         json.dump(data, out, indent=2, ensure_ascii=False)
         out.write("\n")

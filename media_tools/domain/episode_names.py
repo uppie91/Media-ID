@@ -22,14 +22,23 @@ from media_tools.domain.folder_names import _RELEASE_TAGS
 from media_tools.domain.models import normalize_imdb_id
 
 _SEP = r"[\s._-]*"
-# S01E01, met eventueel extra afleveringen: E02 / -E02 / -02 / -S01E02
+# S01E01, met eventueel extra afleveringen: E02 / -E02 / -02 / -S01E02. Een los getal telt alleen
+# als extra aflevering als het streepje er direct tegenaan staat ('S01E01-02'); na ' - ' is het
+# het begin van de titel ('S04E21 - 47 Seconds', 'S02E02 - 5 O'Clock Charlie').
+_MORE = (
+    r"(?:" + _SEP + r"e"                                              # E02, .E02
+    r"|" + _SEP + r"-" + _SEP + r"(?:s\d{1,3}" + _SEP + r")?e"          # -E02, - E02, -S01E02
+    r"|-(?:s\d{1,3}" + _SEP + r"e)?"                                   # -02 (direct ertegenaan)
+    r")\d{1,4}(?!\d)"
+)
 _SXE = re.compile(
-    r"(?<![a-z0-9])s(?P<s>\d{1,3})" + _SEP + r"e(?P<e>\d{1,4})"
-    r"(?P<more>(?:" + _SEP + r"(?:-" + _SEP + r"(?:s\d{1,3}" + _SEP + r")?e?|e)\d{1,4}(?!\d))*)"
-    r"(?![a-z0-9])",
+    r"(?<![a-z0-9])s(?P<s>\d{1,3})" + _SEP + r"e(?P<e>\d{1,4})(?P<more>(?:" + _MORE + r")*)(?![a-z0-9])",
     re.IGNORECASE,
 )
-_NXN = re.compile(r"(?<![a-z0-9])(?P<s>\d{1,2})x(?P<e>\d{2,3})(?P<more>(?:\s*-\s*(?:\d{1,2}x)?\d{2,3})*)(?![a-z0-9])", re.IGNORECASE)
+_NXN = re.compile(
+    r"(?<![a-z0-9])(?P<s>\d{1,2})x(?P<e>\d{2,3})(?P<more>(?:-(?:\d{1,2}x)?\d{2,3}|\s*-\s*\d{1,2}x\d{2,3})*)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 _WORD_EPISODE = re.compile(r"(?<![a-z0-9])(?:episode|aflevering|afl|ep|e)[\s._-]*(?P<e>\d{1,4})(?![0-9])", re.IGNORECASE)
 _DATE = re.compile(r"(?<!\d)((?:19|20)\d{2})[-.](\d{2})[-.](\d{2})(?!\d)")
 _YEAR = re.compile(r"[(\[]\s*((?:19|20)\d{2})\s*[)\]]")
