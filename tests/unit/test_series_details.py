@@ -9,6 +9,7 @@ from media_tools.application.services.folder_identification import ScanStatus
 from media_tools.application.services.series_details import (
     lookup_season,
     season_rename_ops,
+    series_folder_block,
 )
 from media_tools.domain.target_names import (
     episode_file_name,
@@ -32,8 +33,8 @@ def test_seizoens_en_afleveringsnamen() -> None:
     assert episode_name_complete(name) and not episode_name_complete("bones.s01e01.mkv")
 
 
-def _season(tmp_path: Path, *files: str) -> Path:
-    d = tmp_path / "Breaking Bad (2008)" / "Season 1"
+def _season(tmp_path: Path, *files: str, series: str = "Breaking Bad (2008)") -> Path:
+    d = tmp_path / series / "Season 1"
     d.mkdir(parents=True)
     for f in files:
         (d / f).write_bytes(b"")
@@ -53,8 +54,11 @@ def test_voorstel_seizoen_met_afleveringen_en_ondertitels(tmp_path: Path) -> Non
     assert by_video["random.mkv"].new is None
 
     ops, notes = season_rename_ops(details, proposal)
-    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "aflevering", "seizoen", "serie"]  # mappen als laatste
-    assert Path(ops[-1].dst).name == "Breaking Bad (2008) [imdbid-tt0903747]"
+    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "aflevering", "seizoen"]  # map als laatste
+    # de seriemap is nog niet in orde: dan mag het seizoen niet hernoemd worden
+    assert proposal.series_folder_name == "Breaking Bad (2008) [imdbid-tt0903747]"
+    block = series_folder_block(details, proposal)
+    assert block and "hernoem eerst de seriemap 'Breaking Bad (2008)' naar 'Breaking Bad (2008) [imdbid-tt0903747]'" in block
     assert any("random.mkv" in n for n in notes)
     assert all(Path(op.src).exists() for op in ops)  # er is niets hernoemd
 
@@ -67,23 +71,25 @@ def test_seizoen_zonder_nummer(tmp_path: Path) -> None:
     assert lookup_season(fast_service(KEYS, transport()), details).folder_name is None
 
 
-def test_seizoen_en_seriemap_samen_uitvoerbaar_met_generiek_mechanisme(tmp_path: Path) -> None:
-    """Het generieke mechanisme kan seizoen + seriemap in één keer (uitvoeren staat in de GUI nog uit)."""
+def test_seizoen_hernoemen_na_seriemap(tmp_path: Path) -> None:
+    """Seriemap in orde -> seizoen en afleveringen via het generieke mechanisme, en terugdraaien."""
     from media_tools.application.services.rename import RenameService
     from media_tools.infrastructure.filesystem.renamer import (
         JsonlRenameLog,
         LocalFileSystem,
     )
 
-    d = _season(tmp_path, "breaking.bad.s01e01.720p.mkv", "breaking.bad.s01e01.720p.nl.srt")
+    serie = "Breaking Bad (2008) [imdbid-tt0903747]"
+    d = _season(tmp_path, "breaking.bad.s01e01.720p.mkv", "breaking.bad.s01e01.720p.nl.srt", series=serie)
     details = inspect_folder("series", d.name, str(d), 2, list_entries)
-    ops, _ = season_rename_ops(details, lookup_season(fast_service(KEYS, transport()), details))
+    proposal = lookup_season(fast_service(KEYS, transport()), details)
+    assert series_folder_block(details, proposal) is None
+    ops, _ = season_rename_ops(details, proposal)
     service = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
     prepared, problems = service.prepare(ops)
     assert problems == []
     assert service.apply(prepared).ok
-    serie = tmp_path / "Breaking Bad (2008) [imdbid-tt0903747]"
-    season = serie / "Breaking Bad Season 01 (2008) [imdbid-tt0903747] [tvdbs-30273]"
+    season = tmp_path / serie / "Breaking Bad Season 01 (2008) [imdbid-tt0903747] [tvdbs-30273]"
     assert sorted(p.name for p in season.iterdir()) == [
         "Breaking Bad - S01E01 - Pilot - (2008) - [imdbid-tt0959621] - [tvdbep-349232].mkv",
         "Breaking Bad - S01E01 - Pilot - (2008) - [imdbid-tt0959621] - [tvdbep-349232].nl.srt",

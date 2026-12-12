@@ -50,14 +50,15 @@ blijven staan) en bijbestanden van de mediaplayer die met de video- of mapnaam b
 (bron nog aanwezig en ongewijzigd, doel bestaat niet: er wordt nooit overschreven), daarna de
 bestanden en als laatste de map. Mislukt een stap, dan worden de gedane stappen teruggezet. Elke actie
 komt in `rename-log.jsonl` in de app-map; *Bestand > Laatste hernoeming terugdraaien…* zet de laatste
-actie terug. Series tonen voorlopig alleen een voorbeeld.
+actie terug. Dit geldt ook voor series (hoofdmap, seizoensmap en afleveringen).
 
 Klik je een **seizoensmap** aan, dan zie je de mapnaam en alle afleveringen. *Voorstel ophalen*
 zoekt de serie (bovenliggende map), het seizoen en de afleveringen op en stelt voor:
 `Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-…]` voor de map en
 `Bones - S01E01 - Pilot - (2005) - [imdbid-tt…] - [tvdbep-…].mkv` per aflevering (ondertitels gaan mee).
-Ook de hoofdmap van de serie wordt gecontroleerd (`Bones (2005) [imdbid-tt0460627]`) en gaat als laatste stap mee.
-*Hernoemen* toont het voorbeeld; uitvoeren voor series staat nog uit.
+Eerst wordt de hoofdmap van de serie gecontroleerd (`Bones (2005) [imdbid-tt0460627]`). Is die niet in orde, dan
+toont *Hernoemen* alleen het voorbeeld met de melding dat eerst de seriemap hernoemd moet worden (klik daarvoor
+de seriemap aan). Is de seriemap in orde, dan worden afleveringen, ondertitels en de seizoensmap echt hernoemd.
 
 ## Metadata opvragen vanaf de commandline
 

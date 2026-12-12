@@ -37,6 +37,7 @@ from media_tools.domain.models import (
 )
 from media_tools.domain.target_names import (
     episode_file_name,
+    name_problems,
     season_folder_name,
     series_folder_name,
 )
@@ -153,10 +154,20 @@ def season_rename_ops(details: FolderDetails, proposal: SeasonProposal) -> tuple
         ops.append(RenameOp("aflevering", join(details.path, ep.video), join(details.path, ep.new)))
         for old, new in ep.subtitles:
             ops.append(RenameOp("ondertitel", join(details.path, old), join(details.path, new)))
-    series_path = parent_of(details.path)
     if proposal.folder_name:
-        ops.append(RenameOp("seizoen", details.path, join(series_path, proposal.folder_name)))
-    if proposal.series_folder_name:
-        # de hoofdmap van de serie als allerlaatste (de paden hierboven liggen erin)
-        ops.append(RenameOp("serie", series_path, join(parent_of(series_path), proposal.series_folder_name)))
+        ops.append(RenameOp("seizoen", details.path, join(parent_of(details.path), proposal.folder_name)))
     return ops, notes
+
+
+def series_folder_block(details: FolderDetails, proposal: SeasonProposal) -> str | None:
+    """Een seizoen en zijn afleveringen mogen pas hernoemd worden als de hoofdmap van de serie in orde
+    is (besluit Jeroen 12-12-2026). ``None`` = in orde; anders de reden."""
+    current = name_of(parent_of(details.path))
+    wanted = proposal.series_folder_name
+    if not wanted:
+        return "seriemap niet te controleren (serie niet gevonden)"
+    if current != wanted:
+        return f"seriemap niet in orde: hernoem eerst de seriemap '{current}' naar '{wanted}'"
+    if name_problems(current):
+        return "seriemap niet volledig: " + ", ".join(name_problems(current))
+    return None
