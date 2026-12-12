@@ -275,6 +275,20 @@ def _print_meta(meta: Any, out: TextIO) -> None:
     print(file=out)
 
 
+def print_cache_stats(service: MetadataQueryService, out: TextIO) -> None:
+    """Eén regel: hoeveel opvragingen uit de cache kwamen (alleen als er een cache is)."""
+    cache = getattr(service, "cache", None)
+    if cache is None or not cache.stats.lookups:
+        return
+    st = cache.stats
+    text = f"\nCache: {st.hits + st.negative_hits} van de {st.lookups} opvragingen uit de cache"
+    if st.negative_hits:
+        text += f" (waarvan {st.negative_hits} 'niet gevonden')"
+    if st.evictions:
+        text += f", {st.evictions} verwijderd wegens volle cache"
+    print(text, file=out)
+
+
 def _print_comparison(results: Mapping[ProviderName, LookupResult], out: TextIO) -> None:
     for name, result in results.items():
         if not result.ok:
@@ -819,9 +833,14 @@ def main(
         except CredentialsError as exc:
             print(f"Fout: {exc}", file=sys.stderr)
             return 2
-        from media_tools.app import build_query_service
+        from media_tools.app import build_query_service, make_cache
 
-        service = build_query_service(credentials)
+        if app_config is None:
+            try:
+                app_config = load_app_config(config_path)
+            except ConfigError as exc:
+                print(f"Let op: {exc}; standaardinstellingen voor de cache gebruikt", file=sys.stderr)
+        service = build_query_service(credentials, cache=make_cache(app_config.cache if app_config else None))
 
     if args.cmd == "scan":
         if args.soort == "afleveringen":
@@ -829,10 +848,14 @@ def main(
 
             if ask is None and sys.stdin.isatty() and out is sys.stdout:
                 ask = input
-            return run_episode_scan(args, scan_paths[0], service, out, app_config, ask)
-        from media_tools.cli_scan import run_scan
+            code = run_episode_scan(args, scan_paths[0], service, out, app_config, ask)
+        else:
+            from media_tools.cli_scan import run_scan
 
-        return run_scan(args, scan_paths, service, out, app_config)
+            code = run_scan(args, scan_paths, service, out, app_config)
+        if not getattr(args, "json", False):
+            print_cache_stats(service, out)
+        return code
 
     if args.cmd == "controle":
         from pathlib import Path
