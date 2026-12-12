@@ -96,7 +96,8 @@ def test_ids_en_titel_worden_gecontroleerd():
     assert r[1].subtitles == ("nl",) and r[1].tvdb_ids == (147881,)
     assert r[5].status is ScanStatus.CHECK and "titel bij tvdb: The Plot to Kill a City (1)" in r[5].remark
     assert r[6].status is ScanStatus.CHECK and "titel bij tvdb" in r[6].remark
-    assert cov.missing == (2, 4)
+    assert cov.missing == (4,) and cov.in_one_file == ((1, 2),)  # Awakening (2) zit waarschijnlijk in E01
+    assert "waarschijnlijk ook E02 'Awakening (2)'" in r[1].remark
 
 
 def test_verkeerd_tvdbep_zegt_waar_het_wel_hoort():
@@ -179,11 +180,11 @@ def test_cli_scan_afleveringen(tmp_path, monkeypatch):
     text = out.getvalue()
     assert code == 0
     assert "Seizoen:  1 (official)  tvdb=7596" in text
-    assert "Afleveringen: 2 van 6 bij tvdb in 2 bestanden; ontbreekt: E02, E04-E06" in text
+    assert "Afleveringen: 2 van 6 bij tvdb in 2 bestanden; ontbreekt: E04-E06; waarschijnlijk dubbel in 1 bestand: E01+E02" in text
     out = io.StringIO()
     main(["scan", "afleveringen", str(season_dir), "--json"], service=fast_service(Credentials(), FakeTransport()), out=out)
     data = json.loads(out.getvalue())
-    assert data["dekking"]["ontbreekt"] == [2, 4, 5, 6] and data["bestanden"][0]["tvdbep"] == [147881]
+    assert data["dekking"]["ontbreekt"] == [4, 5, 6] and data["bestanden"][0]["tvdbep"] == [147881]
 
 
 def test_cli_afleveringen_zonder_seizoennummer(tmp_path, capsys):

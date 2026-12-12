@@ -75,8 +75,10 @@ def _season_row(series: FolderResult, r: SeasonFolderResult) -> tuple[str, ...]:
 def _seasons_for(service, series: FolderResult, unit: ScanUnit, order: SeasonOrder) -> list[SeasonFolderResult]:
     if not unit.seasons:
         if unit.folder.role is FolderRole.MEDIA and unit.identify:
-            return [SeasonFolderResult(unit.folder, None, ScanStatus.CHECK, videos=unit.folder.videos,
-                                       remark="afleveringen staan direct in de seriemap, geen seizoensmappen")]
+            if not any((series.ids.tvdb, series.ids.tmdb, series.ids.tvmaze, series.ids.imdb)):
+                return [SeasonFolderResult(unit.folder, None, ScanStatus.CHECK, videos=unit.folder.videos,
+                                           remark="afleveringen staan direct in de seriemap, geen seizoensmappen")]
+            return match_season_folders(service, series.ids, (), order, series_folder=unit.folder)
         return []
     if not any((series.ids.tvdb, series.ids.tmdb, series.ids.tvmaze, series.ids.imdb)):
         return [SeasonFolderResult(s, None, ScanStatus.SKIPPED, videos=s.videos, remark=f"serie niet gevonden ({series.status.value})")
