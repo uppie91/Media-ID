@@ -175,7 +175,10 @@ class DetailPanel(QWidget):
         self.ed_imdb.setPlaceholderText("IMDb-ID (tt#######)")
         self.ed_proposal = QLineEdit(self)
         self.ed_proposal.setReadOnly(True)
-        self.ed_proposal.setPlaceholderText("Voorgestelde nieuwe naam")
+        self.ed_proposal.setPlaceholderText("Voorgestelde nieuwe directorynaam")
+        self.ed_media_proposal = QLineEdit(self)
+        self.ed_media_proposal.setReadOnly(True)
+        self.ed_media_proposal.setPlaceholderText("Voorgestelde nieuwe naam van het mediabestand")
         self.lbl_remark = QLabel(self)
         self.lbl_remark.setWordWrap(True)
         self.lbl_path = QLabel(self)
@@ -183,13 +186,14 @@ class DetailPanel(QWidget):
         self.lbl_path.setWordWrap(True)
         self.lbl_path.setStyleSheet("color: gray;")
         form.addRow("Soort:", self.lbl_level)
-        form.addRow("Huidige naam:", self.lbl_current)
-        form.addRow("Mediabestand:", self.lbl_media)
+        form.addRow("Huidige directorynaam:", self.lbl_current)
+        form.addRow("Huidige naam mediabestand:", self.lbl_media)
         form.addRow("Status:", self.lbl_status)
         form.addRow("Titel:", self.ed_title)
         form.addRow("Jaar:", self.ed_year)
         form.addRow("IMDb ID:", self.ed_imdb)
-        form.addRow("Voorstel:", self.ed_proposal)
+        form.addRow("Voorstel directorynaam:", self.ed_proposal)
+        form.addRow("Voorstel naam mediabestand:", self.ed_media_proposal)
         form.addRow("", self.lbl_remark)
         form.addRow("Pad:", self.lbl_path)
         layout.addLayout(form)
@@ -215,7 +219,7 @@ class DetailPanel(QWidget):
     def _reset(self) -> None:
         self.details = None
         self.proposal = None
-        for edit in (*self._edits, self.ed_proposal):
+        for edit in (*self._edits, self.ed_proposal, self.ed_media_proposal):
             edit.clear()
         self.lbl_remark.clear()
         self.lbl_status.clear()
@@ -225,9 +229,15 @@ class DetailPanel(QWidget):
         self.lbl_path.clear()
 
     def _set_editable(self, visible: bool) -> None:
+        movie = visible and self.details is not None and self.details.type is FolderType.MOVIE
         for widget in (*self._edits, self.ed_proposal, self.btn_lookup, self.btn_rename, self.lbl_note):
             widget.setVisible(visible)
         layout = self.layout().itemAt(1).layout()
+        for widget in (self.lbl_media, self.ed_media_proposal):
+            widget.setVisible(movie)
+            label = layout.labelForField(widget)
+            if label is not None:
+                label.setVisible(movie)
         for widget in (*self._edits, self.ed_proposal):
             label = layout.labelForField(widget)
             if label is not None:
@@ -310,8 +320,14 @@ class DetailPanel(QWidget):
         fields = self._fields() if self.details is not None and self.details.can_propose else None
         if fields is None or self.proposal is None and not self._edited():
             self.ed_proposal.clear()
+            self.ed_media_proposal.clear()
         else:
             self.ed_proposal.setText(proposed_name(self.details, *fields))
+            plan = rename_plan(self.details, *fields)
+            files = [step.new for step in plan.steps if step.what == "bestand"]
+            self.ed_media_proposal.setText(files[0] if files else "")
+            self.ed_media_proposal.setPlaceholderText(
+                "; ".join(n for n in plan.notes if "videobestand" in n) or "Voorgestelde nieuwe naam van het mediabestand")
         self._refresh_buttons(busy=False)
 
     def _edited(self) -> bool:
