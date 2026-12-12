@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from media_tools.application.services.metadata_query_service import MetadataQueryService
+from media_tools.domain.merge import SeasonMeta, merge_season
 from media_tools.domain.models import (
     CancelToken,
     LookupResult,
@@ -65,6 +66,7 @@ class SeasonIdentification:
     results: dict[ProviderName, LookupResult] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
+    meta: SeasonMeta | None = None  # samengevoegd (naam, jaar, aantal afleveringen) met conflicten
 
     @property
     def ambiguous(self) -> bool:
@@ -211,6 +213,7 @@ class SeasonService:
         return SeasonIdentification(
             number, kind, order, ids, status, found_ids, records, exists, counts, options,
             tuple(sorted(available)), results, tuple(notes), tuple(warnings),
+            merge_season(number, records, counts) if records else None,
         )
 
     def _other_orders(self, ids: ProviderIds, number: int, order: SeasonOrder, cancel) -> list[str]:

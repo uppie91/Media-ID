@@ -1,6 +1,6 @@
 """Vraagt dezelfde vraag aan meerdere providers en geeft per provider het resultaat terug.
 
-Samenvoegen van resultaten (prioriteiten, conflicten) gebeurt in een latere mijlpaal.
+Samenvoegen van resultaten (prioriteiten, conflicten) gebeurt in ``domain/merge.py``.
 """
 
 from __future__ import annotations
