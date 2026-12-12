@@ -35,7 +35,14 @@ Eén venster met drie panelen: links de knoppen Films, 3D en Series (met of de p
 een map wordt pas gelezen als je hem openklapt) en rechts de gegevens van de geselecteerde map.
 `F5` ververst de boom. Via **Instellingen** open je `config.json` en `secrets.json` in Kladblok
 (ontbreekt het bestand, dan wordt eerst een leeg sjabloon aangemaakt); kies daarna
-*Instellingen opnieuw laden*. Alles is alleen-lezen; status, ID's en keuzes volgen in latere stappen.
+*Instellingen opnieuw laden*.
+
+Klik je een film, 3D-film of serie aan, dan toont het rechterpaneel de huidige naam en het
+mediabestand. De naam is **rood** als map, mediabestand, jaartal of IMDb-ID niet volledig of juist
+zijn (doel: `Titel (Jaar) [imdbid-tt…]` voor map en videobestand, series `Titel (Jaar) {imdb-tt…}`),
+en anders groen. *Voorstel ophalen* zoekt bij de providers; bij meerdere mogelijkheden kies je uit
+een lijst met titel, jaar en IMDb-ID. *Hernoemen* toont nu alleen een voorbeeld: er wordt nog niets
+gewijzigd.
 
 ## Metadata opvragen vanaf de commandline
 

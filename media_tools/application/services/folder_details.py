@@ -1,0 +1,205 @@
+"""Details van één aangeklikte map in de GUI: wat is het, klopt de naam, en welk naamvoorstel past.
+
+Alleen-lezen. Het hernoemplan (``rename_plan``) beschrijft alleen wat er zou veranderen; uitvoeren
+komt in een latere stap.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from enum import Enum
+
+from media_tools.application.services.folder_identification import (
+    FolderResult,
+    ScanStatus,
+    identify_folder,
+)
+from media_tools.application.services.identification_service import (
+    Identification,
+    IdentificationService,
+    matches_title,
+)
+from media_tools.domain.folder_names import (
+    DEFAULT_VIDEO_EXTS,
+    FolderRole,
+    ScannedFolder,
+    parse_folder_name,
+)
+from media_tools.domain.models import CancelToken, Candidate, MediaKind
+from media_tools.domain.target_names import (
+    movie_file_name,
+    movie_folder_name,
+    name_problems,
+    series_folder_name,
+)
+
+DISC_FOLDERS = {"bdmv", "video_ts"}
+RELATED_LIMIT = 8  # zoals de CLI: van vervolgdelen/ondertitels alleen de bekendste
+
+
+class FolderType(str, Enum):
+    MOVIE = "film"
+    SERIES = "serie"
+    SEASON = "seizoen"
+    GROUP = "groep"  # hoofdmap, genre of collectie
+
+
+@dataclass(frozen=True)
+class FolderDetails:
+    library: str  # 'films', '3d' of 'series'
+    name: str
+    path: str
+    type: FolderType
+    video_files: tuple[str, ...] = ()  # namen van videobestanden direct in de map
+    problems: tuple[str, ...] = ()  # wat er aan de mapnaam ontbreekt; leeg = volledig
+
+    @property
+    def can_propose(self) -> bool:
+        return self.type in (FolderType.MOVIE, FolderType.SERIES)
+
+    @property
+    def media_kind(self) -> MediaKind:
+        return MediaKind.SERIES if self.type is FolderType.SERIES else MediaKind.MOVIE
+
+    @property
+    def complete(self) -> bool:
+        return not self.problems
+
+
+class _Entry:
+    name: str
+    path: str
+    is_dir: bool
+
+
+ListDir = Callable[[str], Iterable[_Entry]]
+
+
+def inspect_folder(
+    library: str, name: str, path: str, depth: int, listdir: ListDir, video_exts: Iterable[str] = DEFAULT_VIDEO_EXTS,
+) -> FolderDetails:
+    """Bepaal wat de map is. Leest alleen de namen direct in de map (kan OSError geven)."""
+    if depth == 0:
+        return FolderDetails(library, name, path, FolderType.GROUP)
+    if library == "series":
+        if depth == 1:
+            return FolderDetails(library, name, path, FolderType.SERIES, problems=tuple(name_problems(name, series=True)))
+        return FolderDetails(library, name, path, FolderType.SEASON)
+    exts = {e.casefold() for e in video_exts}
+    entries = list(listdir(path))
+    videos = tuple(sorted((e.name for e in entries if not e.is_dir and os.path.splitext(e.name)[1].casefold() in exts), key=str.casefold))
+    disc = any(e.is_dir and e.name.casefold() in DISC_FOLDERS for e in entries)
+    if not videos and not disc:
+        return FolderDetails(library, name, path, FolderType.GROUP)
+    return FolderDetails(library, name, path, FolderType.MOVIE, videos, tuple(name_problems(name) + media_problems(name, videos)))
+
+
+def media_problems(folder_name: str, videos: tuple[str, ...]) -> list[str]:
+    """Het videobestand hoort net zo te heten als de map (plus extensie)."""
+    if len(videos) == 1 and os.path.splitext(videos[0])[0] != folder_name:
+        return ["mediabestand heet anders dan de map"]
+    if len(videos) > 1:
+        return [f"{len(videos)} videobestanden in de map"]
+    return []
+
+
+@dataclass(frozen=True)
+class Proposal:
+    status: ScanStatus
+    title: str | None = None
+    year: int | None = None
+    imdb: str | None = None
+    remark: str = ""
+    identification: Identification | None = None
+
+    @property
+    def needs_choice(self) -> bool:
+        return self.status is ScanStatus.CHOICE
+
+
+def _proposal(result: FolderResult) -> Proposal:
+    return Proposal(result.status, result.title, result.year, result.ids.imdb, result.remark, result.identification)
+
+
+def lookup(ident: IdentificationService, details: FolderDetails, cancel: CancelToken | None = None) -> Proposal:
+    """Zoek de map op bij de providers (zoals ``media-id scan``). Bij twijfel: status KEUZE."""
+    folder = ScannedFolder(details.path, details.name, details.name, parse_folder_name(details.name), role=FolderRole.MEDIA)
+    series = details.type is FolderType.SERIES
+    result = identify_folder(
+        ident, folder, cancel, three_d=details.library == "3d", kind=details.media_kind, use_ids=series,
+    )
+    return _proposal(result)
+
+
+def choice_list(ident: IdentificationService, identification: Identification, cancel: CancelToken | None = None) -> tuple[Candidate, ...]:
+    """Kandidaten voor de keuzelijst, met jaartal en IMDb-ID: eerst gelijke titels (op jaar), dan de
+    bekendste vervolgdelen en ondertitels."""
+    options = ident.all_options(identification) or identification.options
+    title = identification.title
+
+    def by_year(cands):
+        return sorted(cands, key=lambda c: (c.year is None, c.year or 0))
+
+    exact = [c for c in options if matches_title(c, title)]
+    related = [c for c in options if c not in exact][:RELATED_LIMIT]
+    return ident.candidate_ids(identification.kind, tuple(by_year(exact) + by_year(related)), cancel)
+
+
+def confirm(
+    ident: IdentificationService, identification: Identification, candidate: Candidate, cancel: CancelToken | None = None,
+) -> Proposal:
+    """Maak het voorstel af met de kandidaat die de gebruiker koos."""
+    result = ident.confirm(identification.kind, candidate, identification.title, identification.year, identification.searches, cancel)
+    remark = "gekozen uit keuzelijst"
+    if result.ids.imdb is None:
+        remark += "; geen IMDb-ID gevonden"
+    title = result.chosen.title if result.chosen else candidate.title
+    year = result.chosen.year if result.chosen else candidate.year
+    return Proposal(ScanStatus.OK, title, year, result.ids.imdb, remark, result)
+
+
+def proposed_name(details: FolderDetails, title: str, year: int | None, imdb: str | None) -> str:
+    if details.type is FolderType.SERIES:
+        return series_folder_name(title, year, imdb)
+    return movie_folder_name(title, year, imdb)
+
+
+@dataclass(frozen=True)
+class RenameStep:
+    what: str  # 'map' of 'bestand'
+    old: str
+    new: str
+
+    @property
+    def changes(self) -> bool:
+        return self.old != self.new
+
+
+@dataclass(frozen=True)
+class RenamePlan:
+    steps: tuple[RenameStep, ...]
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def has_changes(self) -> bool:
+        return any(s.changes for s in self.steps)
+
+
+def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str | None) -> RenamePlan:
+    """Wat er zou worden hernoemd: de map en, bij films/3D, het videobestand. Voert niets uit."""
+    steps = [RenameStep("map", details.name, proposed_name(details, title, year, imdb))]
+    notes: list[str] = []
+    if details.type is FolderType.MOVIE:
+        if len(details.video_files) == 1:
+            video = details.video_files[0]
+            ext = os.path.splitext(video)[1]
+            steps.append(RenameStep("bestand", video, movie_file_name(title, year, imdb, ext)))
+        elif len(details.video_files) > 1:
+            notes.append(f"{len(details.video_files)} videobestanden in de map: die worden niet automatisch hernoemd")
+        else:
+            notes.append("geen los videobestand (bijv. BDMV/VIDEO_TS): alleen de map")
+    if imdb is None:
+        notes.append("geen IMDb-ID: de naam is nog niet volledig")
+    return RenamePlan(tuple(steps), tuple(notes))

@@ -1,0 +1,106 @@
+"""Doelnamen, mapdetails en het (niet uitgevoerde) hernoemplan voor het detailpaneel."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from media_tools.application.services.folder_details import (
+    FolderType,
+    inspect_folder,
+    lookup,
+    proposed_name,
+    rename_plan,
+)
+from media_tools.application.services.folder_identification import ScanStatus
+from media_tools.application.services.identification_service import (
+    IdentificationService,
+)
+from media_tools.domain.target_names import (
+    movie_file_name,
+    movie_folder_name,
+    name_problems,
+    safe_title,
+    series_folder_name,
+)
+from media_tools.infrastructure.filesystem.folder_scanner import list_entries
+from tests.fakes import fast_service
+from tests.unit.test_identification import KEYS, asterix_transport
+
+
+def test_doelnamen_volgens_voorbeeld() -> None:
+    assert movie_folder_name("Ballerina", 2025, "tt7181546") == "Ballerina (2025) [imdbid-tt7181546]"
+    assert movie_file_name("Ballerina", 2025, "tt7181546", ".MKV") == "Ballerina (2025) [imdbid-tt7181546].mkv"
+    assert series_folder_name("Bones", 2005, "tt0460627") == "Bones (2005) {imdb-tt0460627}"
+    assert movie_folder_name("Ballerina", 2025, None) == "Ballerina (2025)"
+
+
+def test_veilige_titel_voor_windows() -> None:
+    assert safe_title("Mission: Impossible") == "Mission Impossible"
+    assert safe_title('What? "Now"/Then.') == "What_ _Now_ Then"
+
+
+def test_naamcontrole() -> None:
+    assert name_problems("Ballerina (2025) [imdbid-tt7181546]") == []
+    assert name_problems("Atomic Blonde") == ["geen jaartal", "geen IMDb-ID"]
+    assert name_problems("Heat (1995)") == ["geen IMDb-ID"]
+    assert name_problems("Heat (1995) {imdb-tt0113277}")[0].startswith("opmaak wijkt af")
+    assert name_problems("Bones (2005) {imdb-tt0460627}", series=True) == []
+
+
+def _film(tmp_path: Path, folder: str, *files: str) -> Path:
+    path = tmp_path / "Action" / folder
+    path.mkdir(parents=True)
+    for f in files:
+        (path / f).write_bytes(b"")
+    return path
+
+
+def test_inspect_film_compleet_en_mediabestand(tmp_path: Path) -> None:
+    name = "Ballerina (2025) [imdbid-tt7181546]"
+    ok = _film(tmp_path, name, name + ".mkv", "Ballerina.nl.srt")
+    details = inspect_folder("films", name, str(ok), 2, list_entries)
+    assert details.type is FolderType.MOVIE and details.complete
+    assert details.video_files == (name + ".mkv",)
+
+    other = _film(tmp_path, "Heat (1995) [imdbid-tt0113277]", "heat.1995.1080p.mkv")
+    details = inspect_folder("films", other.name, str(other), 2, list_entries)
+    assert details.problems == ("mediabestand heet anders dan de map",)
+
+
+def test_inspect_genre_serie_en_seizoen(tmp_path: Path) -> None:
+    genre = tmp_path / "Action"
+    (genre / "Heat (1995)").mkdir(parents=True)
+    assert inspect_folder("films", "Action", str(genre), 1, list_entries).type is FolderType.GROUP
+    assert inspect_folder("films", "root", str(tmp_path), 0, list_entries).type is FolderType.GROUP
+    serie = inspect_folder("series", "Bones (2005)", "x", 1, list_entries)
+    assert serie.type is FolderType.SERIES and serie.problems == ("geen IMDb-ID",)
+    assert inspect_folder("series", "Season 01", "x", 2, list_entries).type is FolderType.SEASON
+
+
+def test_hernoemplan_map_en_videobestand(tmp_path: Path) -> None:
+    path = _film(tmp_path, "Atomic Blonde", "atomic.blonde.2017.mkv")
+    details = inspect_folder("films", "Atomic Blonde", str(path), 2, list_entries)
+    plan = rename_plan(details, "Atomic Blonde", 2017, "tt2406566")
+    assert [(s.what, s.old, s.new) for s in plan.steps] == [
+        ("map", "Atomic Blonde", "Atomic Blonde (2017) [imdbid-tt2406566]"),
+        ("bestand", "atomic.blonde.2017.mkv", "Atomic Blonde (2017) [imdbid-tt2406566].mkv"),
+    ]
+    assert plan.has_changes and not plan.notes
+    assert path.exists() and (path / "atomic.blonde.2017.mkv").exists()  # er is niets hernoemd
+
+
+def test_hernoemplan_meerdere_videos_en_zonder_imdb(tmp_path: Path) -> None:
+    path = _film(tmp_path, "Kill Bill", "cd1.mkv", "cd2.mkv")
+    details = inspect_folder("films", "Kill Bill", str(path), 2, list_entries)
+    plan = rename_plan(details, "Kill Bill", 2003, None)
+    assert len(plan.steps) == 1
+    assert any("2 videobestanden" in n for n in plan.notes) and any("geen IMDb-ID" in n for n in plan.notes)
+
+
+def test_lookup_geeft_voorstel_met_imdb(tmp_path: Path) -> None:
+    name = "Asterix and Cleopatra (1968)"
+    path = _film(tmp_path, name, "asterix.avi")
+    details = inspect_folder("films", name, str(path), 2, list_entries)
+    proposal = lookup(IdentificationService(fast_service(KEYS, asterix_transport())), details)
+    assert proposal.status is ScanStatus.OK and proposal.imdb == "tt0062687" and proposal.year == 1968
+    assert proposed_name(details, proposal.title, proposal.year, proposal.imdb).endswith("(1968) [imdbid-tt0062687]")

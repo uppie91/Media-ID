@@ -1,0 +1,424 @@
+"""Rechterpaneel: huidige naam, status, gegevens en naamvoorstel van de aangeklikte map.
+
+Alleen-lezen. *Voorstel ophalen* zoekt op de achtergrond bij de providers; bij meerdere
+mogelijkheden verschijnt een keuzelijst. *Hernoemen* toont alleen wat er zou veranderen.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from media_tools.application.services.folder_details import (
+    FolderDetails,
+    FolderType,
+    Proposal,
+    RenamePlan,
+    proposed_name,
+    rename_plan,
+)
+from media_tools.application.services.folder_identification import ScanStatus
+from media_tools.domain.folder_names import parse_folder_name
+from media_tools.domain.models import Candidate, normalize_imdb_id
+from media_tools.ui.background import run_in_background
+from media_tools.ui.library_tree import FolderSelection
+
+RED = "#c62828"
+GREEN = "#2e7d32"
+ORANGE = "#b26a00"
+GREEN_BUTTON = f"QPushButton {{ background-color: {GREEN}; color: white; font-weight: bold; padding: 6px; }}"
+
+
+@dataclass
+class DetailServices:
+    """Wat het paneel nodig heeft; alles wordt op de achtergrond aangeroepen (behalve ``choose``)."""
+
+    inspect: Callable[[FolderSelection], FolderDetails]
+    lookup: Callable[[FolderDetails], Proposal]
+    choices: Callable[[Proposal], tuple[Candidate, ...]]
+    confirm: Callable[[Proposal, Candidate], Proposal]
+    # Toont de keuzelijst (UI-thread); ``None`` = niets gekozen. Vervangbaar in tests.
+    choose: Callable[[QWidget, str, tuple[Candidate, ...]], Candidate | None] | None = None
+    # Toont het hernoemvoorbeeld (UI-thread). Vervangbaar in tests.
+    preview: Callable[[QWidget, RenamePlan], None] | None = None
+
+
+class CandidateDialog(QDialog):
+    """Keuzelijst met titel, jaar en IMDb-ID."""
+
+    def __init__(self, parent: QWidget | None, title: str, candidates: tuple[Candidate, ...]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Kies de juiste titel voor '{title}'")
+        self.resize(640, 420)
+        self.candidates = candidates
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Meerdere titels mogelijk. Kies de juiste (dubbelklik of 'Kiezen'):", self))
+        self.table = QTableWidget(len(candidates), 3, self)
+        self.table.setHorizontalHeaderLabels(["Titel", "Jaar", "IMDb-ID"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        for row, c in enumerate(candidates):
+            self.table.setItem(row, 0, QTableWidgetItem(c.title))
+            self.table.setItem(row, 1, QTableWidgetItem("" if c.year is None else str(c.year)))
+            self.table.setItem(row, 2, QTableWidgetItem(c.ids.imdb or ""))
+        if candidates:
+            self.table.selectRow(0)
+        self.table.doubleClicked.connect(self.accept)
+        layout.addWidget(self.table)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Kiezen")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Annuleren")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected(self) -> Candidate | None:
+        rows = self.table.selectionModel().selectedRows()
+        return self.candidates[rows[0].row()] if rows else None
+
+
+def choose_in_dialog(parent: QWidget, title: str, candidates: tuple[Candidate, ...]) -> Candidate | None:
+    dialog = CandidateDialog(parent, title, candidates)
+    return dialog.selected() if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+
+class RenamePreviewDialog(QDialog):
+    def __init__(self, parent: QWidget | None, plan: RenamePlan) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Hernoemen (voorbeeld)")
+        self.resize(820, 300)
+        layout = QVBoxLayout(self)
+        table = QTableWidget(len(plan.steps), 3, self)
+        table.setHorizontalHeaderLabels(["", "Huidige naam", "Nieuwe naam"])
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        for row, step in enumerate(plan.steps):
+            table.setItem(row, 0, QTableWidgetItem(step.what))
+            table.setItem(row, 1, QTableWidgetItem(step.old))
+            table.setItem(row, 2, QTableWidgetItem(step.new if step.changes else "(blijft gelijk)"))
+        layout.addWidget(table)
+        for note in plan.notes:
+            layout.addWidget(QLabel("• " + note, self))
+        warning = QLabel("Hernoemen is nog niet ingeschakeld: er is niets gewijzigd.", self)
+        warning.setStyleSheet(f"color: {RED}; font-weight: bold;")
+        layout.addWidget(warning)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("Sluiten")
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+def preview_in_dialog(parent: QWidget, plan: RenamePlan) -> None:
+    RenamePreviewDialog(parent, plan).exec()
+
+
+def _colored(label: QLabel, text: str, color: str | None, bold: bool = True) -> None:
+    label.setText(text)
+    style = f"color: {color};" if color else ""
+    label.setStyleSheet(style + (" font-weight: bold;" if bold else ""))
+
+
+class DetailPanel(QWidget):
+    def __init__(self, services: DetailServices | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.services = services
+        self.details: FolderDetails | None = None
+        self.proposal: Proposal | None = None
+        self._token = 0  # verhoogd bij elke nieuwe selectie: oude achtergrondresultaten vervallen
+
+        layout = QVBoxLayout(self)
+        self.lbl_title = QLabel(self)
+        font = self.lbl_title.font()
+        font.setPointSize(font.pointSize() + 4)
+        font.setBold(True)
+        self.lbl_title.setFont(font)
+        self.lbl_title.setWordWrap(True)
+        layout.addWidget(self.lbl_title)
+
+        form = QFormLayout()
+        self.lbl_level = QLabel(self)
+        self.lbl_current = QLabel(self)
+        self.lbl_current.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_current.setWordWrap(True)
+        self.lbl_status = QLabel(self)
+        self.lbl_status.setWordWrap(True)
+        self.lbl_media = QLabel(self)
+        self.lbl_media.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_media.setWordWrap(True)
+        self.ed_title = QLineEdit(self)
+        self.ed_title.setPlaceholderText("Titel (uit de mapnaam of het voorstel)")
+        self.ed_year = QLineEdit(self)
+        self.ed_year.setPlaceholderText("Jaar")
+        self.ed_imdb = QLineEdit(self)
+        self.ed_imdb.setPlaceholderText("IMDb-ID (tt#######)")
+        self.ed_proposal = QLineEdit(self)
+        self.ed_proposal.setReadOnly(True)
+        self.ed_proposal.setPlaceholderText("Voorgestelde nieuwe naam")
+        self.lbl_remark = QLabel(self)
+        self.lbl_remark.setWordWrap(True)
+        self.lbl_path = QLabel(self)
+        self.lbl_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_path.setWordWrap(True)
+        self.lbl_path.setStyleSheet("color: gray;")
+        form.addRow("Soort:", self.lbl_level)
+        form.addRow("Huidige naam:", self.lbl_current)
+        form.addRow("Mediabestand:", self.lbl_media)
+        form.addRow("Status:", self.lbl_status)
+        form.addRow("Titel:", self.ed_title)
+        form.addRow("Jaar:", self.ed_year)
+        form.addRow("IMDb ID:", self.ed_imdb)
+        form.addRow("Voorstel:", self.ed_proposal)
+        form.addRow("", self.lbl_remark)
+        form.addRow("Pad:", self.lbl_path)
+        layout.addLayout(form)
+        self._edits = (self.ed_title, self.ed_year, self.ed_imdb)
+        for edit in self._edits:
+            edit.textEdited.connect(self._update_proposal)
+
+        self.btn_lookup = QPushButton("Voorstel ophalen", self)
+        self.btn_lookup.clicked.connect(self.fetch_proposal)
+        self.btn_rename = QPushButton("Hernoemen", self)
+        self.btn_rename.clicked.connect(self.show_rename_preview)
+        layout.addWidget(self.btn_lookup)
+        layout.addWidget(self.btn_rename)
+        self.lbl_note = QLabel("Hernoemen toont nu alleen een voorbeeld; er wordt niets gewijzigd.", self)
+        self.lbl_note.setStyleSheet("color: gray;")
+        self.lbl_note.setWordWrap(True)
+        layout.addWidget(self.lbl_note)
+        layout.addStretch(1)
+        self.show_selection(None)
+
+    # --- selectie ---------------------------------------------------------------------------
+
+    def _reset(self) -> None:
+        self.details = None
+        self.proposal = None
+        for edit in (*self._edits, self.ed_proposal):
+            edit.clear()
+        self.lbl_remark.clear()
+        self.lbl_status.clear()
+        self.lbl_current.clear()
+        self.lbl_media.clear()
+        self.lbl_level.clear()
+        self.lbl_path.clear()
+
+    def _set_editable(self, visible: bool) -> None:
+        for widget in (*self._edits, self.ed_proposal, self.btn_lookup, self.btn_rename, self.lbl_note):
+            widget.setVisible(visible)
+        layout = self.layout().itemAt(1).layout()
+        for widget in (*self._edits, self.ed_proposal):
+            label = layout.labelForField(widget)
+            if label is not None:
+                label.setVisible(visible)
+
+    def show_selection(self, selection: FolderSelection | None) -> None:
+        self._token += 1
+        self._reset()
+        if selection is None:
+            self.lbl_title.setText("Selecteer een map")
+            self._set_editable(False)
+            return
+        self.lbl_title.setText(selection.name)
+        self.lbl_level.setText(selection.level)
+        self.lbl_path.setText(selection.path)
+        _colored(self.lbl_current, selection.name, None)
+        self._set_editable(False)
+        if self.services is None:
+            return
+        self.lbl_status.setText("map lezen…")
+        token = self._token
+        inspect = self.services.inspect
+        run_in_background(
+            lambda: inspect(selection),
+            lambda details: self._on_inspected(token, details),
+            lambda exc: self._on_error(token, f"Kan map niet lezen: {getattr(exc, 'strerror', None) or exc}"),
+        )
+
+    def _on_error(self, token: int, message: str) -> None:
+        if token != self._token:
+            return
+        _colored(self.lbl_status, message, RED)
+        self._refresh_buttons(busy=False)
+
+    def _on_inspected(self, token: int, details: FolderDetails) -> None:
+        if token != self._token:
+            return
+        self.details = details
+        if not details.can_propose:
+            self._set_editable(False)
+            text = {
+                FolderType.GROUP: "geen film: genre-, collectie- of hoofdmap (kies een film eronder)",
+                FolderType.SEASON: "seizoensmap: seizoenen en afleveringen volgen in een volgende stap",
+            }.get(details.type, "")
+            _colored(self.lbl_status, text, None, bold=False)
+            return
+        self.lbl_level.setText(details.type.value.capitalize())
+        self._set_editable(True)
+        if details.type is FolderType.MOVIE:
+            media = "\n".join(details.video_files) or "(geen los videobestand)"
+            mismatch = any("mediabestand" in p or "videobestanden" in p for p in details.problems)
+            _colored(self.lbl_media, media, RED if mismatch else None, bold=False)
+        else:
+            self.lbl_media.setText("—")
+        if details.complete:
+            _colored(self.lbl_current, details.name, GREEN)
+            _colored(self.lbl_status, "✔ compleet (titel, jaartal, IMDb-ID en mediabestand)", GREEN)
+        else:
+            _colored(self.lbl_current, details.name, RED)
+            _colored(self.lbl_status, "⚠ incompleet: " + ", ".join(details.problems), RED)
+        parsed = parse_folder_name(details.name)
+        self.ed_title.setText(parsed.title)
+        self.ed_year.setText("" if parsed.year is None else str(parsed.year))
+        self.ed_imdb.setText(parsed.ids.imdb or "")
+        self._update_proposal()
+
+    # --- voorstel ---------------------------------------------------------------------------
+
+    def _fields(self) -> tuple[str, int | None, str | None] | None:
+        title = self.ed_title.text().strip()
+        year_text = self.ed_year.text().strip()
+        imdb_text = self.ed_imdb.text().strip()
+        if not title:
+            return None
+        year = int(year_text) if year_text.isdigit() and len(year_text) == 4 else None
+        imdb = normalize_imdb_id(imdb_text) if imdb_text else None
+        return title, year, imdb
+
+    def _update_proposal(self, *_args) -> None:
+        fields = self._fields() if self.details is not None and self.details.can_propose else None
+        if fields is None or self.proposal is None and not self._edited():
+            self.ed_proposal.clear()
+        else:
+            self.ed_proposal.setText(proposed_name(self.details, *fields))
+        self._refresh_buttons(busy=False)
+
+    def _edited(self) -> bool:
+        return any(edit.isModified() for edit in self._edits)
+
+    def current_plan(self) -> RenamePlan | None:
+        fields = self._fields()
+        if self.details is None or not self.details.can_propose or fields is None or not self.ed_proposal.text():
+            return None
+        return rename_plan(self.details, *fields)
+
+    def _refresh_buttons(self, busy: bool) -> None:
+        details = self.details
+        can = details is not None and details.can_propose and self.services is not None
+        self.btn_lookup.setEnabled(can and not busy)
+        self.btn_lookup.setText("Voorstel ophalen…" if busy else "Voorstel ophalen")
+        highlight_lookup = can and not busy and not details.complete and self.proposal is None
+        self.btn_lookup.setStyleSheet(GREEN_BUTTON if highlight_lookup else "")
+        plan = self.current_plan() if can else None
+        rename_ready = plan is not None and plan.has_changes and not busy
+        self.btn_rename.setEnabled(rename_ready)
+        self.btn_rename.setStyleSheet(GREEN_BUTTON if rename_ready else "")
+
+    def fetch_proposal(self) -> None:
+        if self.details is None or self.services is None:
+            return
+        token = self._token
+        details = self.details
+        lookup = self.services.lookup
+        self.lbl_remark.setText("zoeken bij de providers…")
+        self.lbl_remark.setStyleSheet("")
+        self._refresh_buttons(busy=True)
+        run_in_background(
+            lambda: lookup(details),
+            lambda proposal: self._on_proposal(token, proposal),
+            lambda exc: self._on_lookup_error(token, exc),
+        )
+
+    def _on_lookup_error(self, token: int, exc: Exception) -> None:
+        if token != self._token:
+            return
+        _colored(self.lbl_remark, f"Opzoeken mislukt: {exc}", RED, bold=False)
+        self._refresh_buttons(busy=False)
+
+    def _on_proposal(self, token: int, proposal: Proposal) -> None:
+        if token != self._token:
+            return
+        if proposal.needs_choice and proposal.identification is not None:
+            self.lbl_remark.setText("kandidaten ophalen…")
+            choices = self.services.choices
+            run_in_background(
+                lambda: choices(proposal),
+                lambda candidates: self._on_choices(token, proposal, candidates),
+                lambda exc: self._on_lookup_error(token, exc),
+            )
+            return
+        self._apply(proposal)
+
+    def _on_choices(self, token: int, proposal: Proposal, candidates: tuple[Candidate, ...]) -> None:
+        if token != self._token:
+            return
+        choose = self.services.choose or choose_in_dialog
+        picked = choose(self, proposal.identification.title, candidates) if candidates else None
+        if picked is None:
+            _colored(self.lbl_remark, "Geen titel gekozen.", ORANGE, bold=False)
+            self._refresh_buttons(busy=False)
+            return
+        self.lbl_remark.setText("gekozen titel aanvullen…")
+        confirm = self.services.confirm
+        run_in_background(
+            lambda: confirm(proposal, picked),
+            lambda done: self._on_proposal(token, done),
+            lambda exc: self._on_lookup_error(token, exc),
+        )
+
+    def _apply(self, proposal: Proposal) -> None:
+        if proposal.title is None:
+            message = {
+                ScanStatus.NOT_FOUND: "Niet gevonden bij de providers",
+                ScanStatus.ERROR: "Providers niet bereikbaar",
+            }.get(proposal.status, proposal.status.value)
+            _colored(self.lbl_remark, message + (f" ({proposal.remark})" if proposal.remark else ""), RED, bold=False)
+            self._refresh_buttons(busy=False)
+            return
+        self.proposal = proposal
+        self.ed_title.setText(proposal.title)
+        self.ed_year.setText("" if proposal.year is None else str(proposal.year))
+        self.ed_imdb.setText(proposal.imdb or "")
+        self._update_proposal()
+        details = self.details
+        same = self.ed_proposal.text() == details.name
+        plan = self.current_plan()
+        if same and plan is not None and not plan.has_changes and details.complete:
+            _colored(self.lbl_current, details.name, GREEN)
+            _colored(self.lbl_status, "✔ compleet en juist", GREEN)
+        else:
+            _colored(self.lbl_current, details.name, RED)
+            if details.complete:
+                _colored(self.lbl_status, "⚠ naam wijkt af van het voorstel", RED)
+        color = ORANGE if proposal.status is not ScanStatus.OK else None
+        self.lbl_remark.setText(f"{proposal.status.value}" + (f": {proposal.remark}" if proposal.remark else ""))
+        self.lbl_remark.setStyleSheet(f"color: {color};" if color else "")
+
+    # --- hernoemen ---------------------------------------------------------------------------
+
+    def show_rename_preview(self) -> None:
+        plan = self.current_plan()
+        if plan is None or self.services is None:
+            return
+        (self.services.preview or preview_in_dialog)(self, plan)
