@@ -30,10 +30,12 @@ python -m pytest
 media-id gui        # of: media-id-gui (zonder consolevenster)
 ```
 
-Het startvenster toont Films, 3D en Series met de paden uit `config.json` en of ze bereikbaar zijn.
-Een klik opent per bibliotheek één venster met links de mappenboom (alleen mappen, een map wordt pas
-gelezen als je hem openklapt) en rechts de gegevens van de geselecteerde map. `F5` ververst.
-Alles is alleen-lezen; status, ID's en keuzes volgen in latere stappen.
+Eén venster met drie panelen: links de knoppen Films, 3D en Series (met of de paden uit
+`config.json` bereikbaar zijn), in het midden de mappenboom van de gekozen bibliotheek (alleen mappen,
+een map wordt pas gelezen als je hem openklapt) en rechts de gegevens van de geselecteerde map.
+`F5` ververst de boom. Via **Instellingen** open je `config.json` en `secrets.json` in Kladblok
+(ontbreekt het bestand, dan wordt eerst een leeg sjabloon aangemaakt); kies daarna
+*Instellingen opnieuw laden*. Alles is alleen-lezen; status, ID's en keuzes volgen in latere stappen.
 
 ## Metadata opvragen vanaf de commandline
 
