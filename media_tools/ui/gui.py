@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from media_tools.application.services.library import LibrarySection, library_sections
+from media_tools.domain.folder_names import DEFAULT_VIDEO_EXTS
 from media_tools.infrastructure.config.app_config import (
     ConfigError,
     default_config_path,
@@ -14,7 +16,9 @@ from media_tools.infrastructure.config.app_config import (
     write_config_template,
 )
 from media_tools.infrastructure.config.credentials import (
+    CredentialsError,
     default_secrets_path,
+    load_credentials,
     write_template,
 )
 from media_tools.infrastructure.filesystem.folder_scanner import list_entries
@@ -43,6 +47,59 @@ def open_in_editor(path: Path) -> None:
         raise OSError(f"geen programma gevonden om {path.name} te openen")
 
 
+class IdentificationProvider:
+    """Eén IdentificationService (met cache) voor de hele sessie; pas bij de eerste opvraging gemaakt.
+    ``reset()`` na het opnieuw laden van de instellingen, zodat gewijzigde sleutels meetellen."""
+
+    def __init__(self, secrets_path: Path, config_path: Path) -> None:
+        self._secrets_path = secrets_path
+        self._config_path = config_path
+        self._service = None
+        self._lock = threading.Lock()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._service = None
+
+    def get(self):
+        from media_tools.app import build_query_service, make_cache
+        from media_tools.application.services.identification_service import (
+            IdentificationService,
+        )
+
+        with self._lock:
+            if self._service is None:
+                try:
+                    credentials = load_credentials(self._secrets_path)
+                except CredentialsError as exc:
+                    raise RuntimeError(f"secrets.json: {exc}") from None
+                try:
+                    cache_settings = load_app_config(self._config_path).cache
+                except ConfigError:
+                    cache_settings = None
+                self._service = IdentificationService(build_query_service(credentials, cache=make_cache(cache_settings)))
+            return self._service
+
+
+def video_exts(config_path: Path) -> tuple[str, ...]:
+    try:
+        return load_app_config(config_path).video_exts
+    except ConfigError:
+        return DEFAULT_VIDEO_EXTS
+
+
+def make_detail_services(provider: IdentificationProvider, config_path: Path, listdir=list_entries):
+    from media_tools.application.services import folder_details as fd
+    from media_tools.ui.detail_panel import DetailServices
+
+    return DetailServices(
+        inspect=lambda sel: fd.inspect_folder(sel.kind, sel.name, sel.path, sel.depth, listdir, video_exts(config_path)),
+        lookup=lambda details: fd.lookup(provider.get(), details),
+        choices=lambda proposal: fd.choice_list(provider.get(), proposal.identification),
+        confirm=lambda proposal, candidate: fd.confirm(provider.get(), proposal.identification, candidate),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
@@ -56,7 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     ]
     app = QApplication.instance() or QApplication(sys.argv if argv is None else ["media-id", *argv])
     app.setApplicationName("Media-ID")
-    window = MainWindow(lambda: load_sections(config_path), list_entries, files, open_in_editor)
+    provider = IdentificationProvider(secrets_path, config_path)
+    window = MainWindow(
+        lambda: load_sections(config_path), list_entries, files, open_in_editor,
+        make_detail_services(provider, config_path), provider.reset,
+    )
     window.show()
     return app.exec()
 

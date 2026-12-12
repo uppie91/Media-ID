@@ -15,7 +15,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QFormLayout,
     QLabel,
     QMainWindow,
     QPushButton,
@@ -32,6 +31,7 @@ from media_tools.application.services.library import (
     check_root,
 )
 from media_tools.ui.background import run_in_background
+from media_tools.ui.detail_panel import DetailPanel, DetailServices
 from media_tools.ui.library_tree import FolderSelection, LibraryTree
 
 CHECKING = "controleren…"
@@ -72,43 +72,6 @@ def describe_tooltip(section: LibrarySection, states: dict[str, RootState | None
     return "\n".join(lines) or f"Vul media.{section.kind} in config.json"
 
 
-class DetailPanel(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        self.lbl_title = QLabel(self)
-        font = self.lbl_title.font()
-        font.setPointSize(font.pointSize() + 4)
-        font.setBold(True)
-        self.lbl_title.setFont(font)
-        self.lbl_title.setWordWrap(True)
-        layout.addWidget(self.lbl_title)
-        form = QFormLayout()
-        self.lbl_level = QLabel(self)
-        self.lbl_path = QLabel(self)
-        self.lbl_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.lbl_path.setWordWrap(True)
-        form.addRow("Soort:", self.lbl_level)
-        form.addRow("Pad:", self.lbl_path)
-        layout.addLayout(form)
-        note = QLabel("Status, ID's en keuzes volgen in een volgende stap. Er wordt niets gewijzigd.", self)
-        note.setStyleSheet("color: gray;")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        layout.addStretch(1)
-        self.show_selection(None)
-
-    def show_selection(self, selection: FolderSelection | None) -> None:
-        if selection is None:
-            self.lbl_title.setText("Selecteer een map")
-            self.lbl_level.setText("—")
-            self.lbl_path.setText("—")
-            return
-        self.lbl_title.setText(selection.name)
-        self.lbl_level.setText(selection.level)
-        self.lbl_path.setText(selection.path)
-
-
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -116,12 +79,15 @@ class MainWindow(QMainWindow):
         listdir: ListDir,
         files: list[EditableFile],
         open_file: Callable[[Path], None],
+        detail_services: DetailServices | None = None,
+        on_reload: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._load_sections = load_sections
         self._listdir = listdir
         self._files = files
         self._open_file = open_file
+        self._on_reload = on_reload
         self._check_generation = 0
         self.sections: list[LibrarySection] = []
         self.states: dict[str, dict[str, RootState | None]] = {}
@@ -139,7 +105,7 @@ class MainWindow(QMainWindow):
         self.button_group = QButtonGroup(self)
         self.button_group.setExclusive(True)
         self.stack = QStackedWidget(self)
-        self.detail = DetailPanel(self)
+        self.detail = DetailPanel(detail_services, self)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         splitter.addWidget(self.library_panel)
@@ -198,6 +164,8 @@ class MainWindow(QMainWindow):
 
     def reload_settings(self) -> None:
         """Lees config.json opnieuw en bouw knoppen en bomen opnieuw op."""
+        if self._on_reload is not None and self.sections:
+            self._on_reload()  # bijv. sleutels opnieuw inlezen bij de volgende opvraging
         sections, message = self._load_sections()
         previous = self.active_kind
         self._clear_libraries()
