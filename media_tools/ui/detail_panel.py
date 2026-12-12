@@ -36,15 +36,11 @@ from media_tools.application.services.folder_details import (
     rename_plan,
 )
 from media_tools.application.services.folder_identification import ScanStatus
-from media_tools.application.services.rename import (
-    RenameOp,
-    RenameResult,
-    name_of,
-    parent_of,
-)
+from media_tools.application.services.rename import RenameOp, RenameResult
 from media_tools.application.services.series_details import (
     SeasonProposal,
     season_rename_ops,
+    series_folder_block,
 )
 from media_tools.domain.folder_names import parse_folder_name
 from media_tools.domain.models import Candidate, normalize_imdb_id
@@ -128,7 +124,7 @@ def _colored(label: QLabel, text: str, color: str | None, bold: bool = True) -> 
 
 
 # Welke soorten nu echt hernoemd mogen worden (series volgen later).
-EXECUTABLE_TYPES = (FolderType.MOVIE,)
+EXECUTABLE_TYPES = (FolderType.MOVIE, FolderType.SERIES, FolderType.SEASON)
 
 
 class DetailPanel(QWidget):
@@ -522,12 +518,13 @@ class DetailPanel(QWidget):
             parts = list(details.problems) if not details.complete else []
             if proposal.folder_name != details.name and details.complete:
                 parts.append("mapnaam wijkt af van het voorstel")
-            series_name = name_of(parent_of(details.path))
-            if proposal.series_folder_name and proposal.series_folder_name != series_name:
-                parts.append("seriemap wijkt af van het voorstel")
             if wrong:
                 parts.append(f"{wrong} {'afleveringsnaam' if wrong == 1 else 'afleveringsnamen'} niet juist")
             _colored(self.lbl_status, "⚠ " + ", ".join(parts or ["niet volledig"]), RED)
+        block = series_folder_block(details, proposal)
+        if block:
+            text = self.lbl_status.text()
+            _colored(self.lbl_status, ("" if text.startswith("✔") else text + "\n") + "⛔ " + block, RED)
         info = f"Serie: {proposal.series_title} ({proposal.series_year or '?'})"
         if proposal.series_imdb:
             info += f" {proposal.series_imdb}"
@@ -549,22 +546,27 @@ class DetailPanel(QWidget):
         details = self.details
         ops, notes = pending
         can_execute = details.type in EXECUTABLE_TYPES and self.services.prepare is not None and self.services.apply is not None
+        blocked = "" if can_execute else "Hernoemen is voor deze soort nog niet ingeschakeld: alleen een voorbeeld."
+        if self._is_season() and self.season_proposal is not None:
+            reason = series_folder_block(details, self.season_proposal)
+            if reason:
+                can_execute, blocked = False, reason[0].upper() + reason[1:] + "."
         token = self._token
         if self.services.prepare is None:
-            self._confirm(token, details, notes, ops, [], False)
+            self._confirm(token, details, notes, ops, [], False, blocked)
             return
         prepare = self.services.prepare
         run_in_background(
             lambda: prepare(ops),
-            lambda res: self._confirm(token, details, notes, res[0], res[1], can_execute),
+            lambda res: self._confirm(token, details, notes, res[0], res[1], can_execute, blocked),
             lambda exc: self._on_lookup_error(token, exc),
         )
 
-    def _confirm(self, token: int, details: FolderDetails, notes, ops: list[RenameOp], problems: list[str], can_execute: bool) -> None:
+    def _confirm(self, token: int, details: FolderDetails, notes, ops: list[RenameOp], problems: list[str],
+                 can_execute: bool, blocked: str = "") -> None:
         if token != self._token:
             return
         confirm = self.services.confirm_rename or confirm_in_dialog
-        blocked = "" if can_execute else "Hernoemen is voor deze soort nog niet ingeschakeld: alleen een voorbeeld."
         chosen = confirm(self, ops, notes, problems, can_execute, blocked_reason=blocked)
         if not chosen or not can_execute:
             return
