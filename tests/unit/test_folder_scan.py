@@ -509,3 +509,58 @@ def test_cli_scan_series_seizoenen(cli_env, monkeypatch):
 def test_specialsmap_is_seizoen_0():
     r = match_season_folders(doctor_who(), IDS, (season_dir("Specials", 4),))[0]
     assert r.number == 0 and r.ids[TV] == 12345 and r.episodes is not None
+
+
+# --- Jeroens naamgeving: serienaam + 'Season 01' + ID's + datum ---------------------------
+
+BSG = "Battlestar Galactica (2004) {imdb-tt0407362}"
+
+
+@pytest.mark.parametrize("name, number, season_id", [
+    ("Battlestar Galactica Season 01 (2004) {imdb-tt0407362} {tvdbs-5951} 2026-02-25", 1, 5951),
+    ("A Woman of Substance Season 01 (2026) {imdb-tt35060339} {tvdbs-2171581} 20261009", 1, 2171581),
+    ("Tracker Season 03 (2024) {imdb-tt13875494} {tvdbs-2195904} 20260808", 3, 2195904),
+    ("Doctor Who Specials", 0, None),
+    ("Show S02", 2, None),
+    ("Show S01E01", None, None),
+    ("Four Seasons (1981)", None, None),
+    ("Agents of S.H.I.E.L.D.", None, None),
+])
+def test_seizoen_met_serienaam_ervoor(name, number, season_id):
+    assert season_number_from_folder(name) == number
+    assert parse_folder_name(name).tvdb_season == season_id
+
+
+def test_seizoensmappen_met_serienaam_horen_bij_de_serie(tmp_path):
+    make_tree(tmp_path,
+              f"{BSG}/Battlestar Galactica Season 01 (2004) {{imdb-tt0407362}} {{tvdbs-5951}} 2026-02-25/e1.mkv",
+              f"{BSG}/Battlestar Galactica Season 02 (2004) {{imdb-tt0407362}} {{tvdbs-5952}} 2026-02-25/e1.mkv",
+              "Tracker (2024) {imdb-tt13875494}/Tracker Season 02 (2024) {tvdbs-2}/e1.mkv",
+              "Tracker (2024) {imdb-tt13875494}/Tracker Season 03 (2024) {tvdbs-2195904} 20260808/a.nfo",
+              "Leverage Redemption (2021) {imdb-tt12197698}/Leverage Redemption Season 01/tvshow.nfo")
+    units = scan_units(list(scan_media(str(tmp_path))), MediaKind.SERIES)
+    assert [(u.folder.relative, u.note, u.identify) for u in units] == [
+        (BSG, "2 seizoenen", True),
+        ("Leverage Redemption (2021) {imdb-tt12197698}", "", False),
+        ("Tracker (2024) {imdb-tt13875494}", "2 seizoenen", True),
+    ]
+    assert units[0].folder.parsed.ids.imdb == "tt0407362"
+    assert units[1].folder.role is FolderRole.EMPTY
+    empty_season = next(s for s in units[2].seasons if "03" in s.name)
+    assert empty_season.role is FolderRole.EMPTY and empty_season.other_exts == (".nfo",)
+
+
+def test_tvdbs_in_mapnaam_wordt_vergeleken():
+    good = season_dir("Show Season 01 (2005) {tvdbs-12346}", 13)
+    wrong = season_dir("Show Season 02 (2006) {tvdbs-999}", 13)
+    res = by_folder(match_season_folders(doctor_who(), IDS, (good, wrong)))
+    assert res[(good.name, 1)].status is ScanStatus.OK and "tvdbs in mapnaam klopt" in res[(good.name, 1)].remark
+    assert res[(wrong.name, 2)].status is ScanStatus.MISMATCH and "999" in res[(wrong.name, 2)].remark
+
+
+def test_lege_seizoensmap_krijgt_ids_en_status_leeg():
+    empty = ScannedFolder("/x/S/Season 2", "Season 2", "S/Season 2", parse_folder_name("Season 2"), role=FolderRole.EMPTY,
+                          other_exts=(".nfo",))
+    r = match_season_folders(doctor_who(), IDS, (empty,))
+    r = next(x for x in r if x.folder is empty)
+    assert r.status is ScanStatus.EMPTY and r.ids[TV] == 12347 and "wel: .nfo" in r.remark
