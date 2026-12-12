@@ -30,3 +30,4 @@ films.csv
 .idea/
 Thumbs.db
 .DS_Store
+rename-log.jsonl

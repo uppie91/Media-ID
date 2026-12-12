@@ -35,7 +35,7 @@ def _cand(title, year, imdb):
 CANDIDATES = (_cand("Atomic Blonde", 2017, "tt2406566"), _cand("Atomic Blonde: Spymaster", 2017, "tt7395968"))
 
 
-def _panel(qtbot, proposal: fd.Proposal, picked: list, previews: list) -> DetailPanel:
+def _panel(qtbot, proposal: fd.Proposal, picked: list, previews: list, renamer=None, accept: bool = False) -> DetailPanel:
     def choose(_parent, title, candidates):
         picked.append((title, candidates))
         return candidates[0]
@@ -46,7 +46,10 @@ def _panel(qtbot, proposal: fd.Proposal, picked: list, previews: list) -> Detail
         choices=lambda p: CANDIDATES,
         confirm=lambda p, c: fd.Proposal(ScanStatus.OK, c.title, c.year, c.ids.imdb, "gekozen uit keuzelijst"),
         choose=choose,
-        preview=lambda _parent, plan: previews.append(plan),
+        prepare=renamer.prepare if renamer else None,
+        apply=renamer.apply if renamer else None,
+        confirm_rename=lambda _parent, ops, notes, problems, can_execute, **kw: (
+            previews.append((ops, problems, can_execute)) or (ops if accept else None)),
     )
     panel = DetailPanel(services)
     qtbot.addWidget(panel)
@@ -108,8 +111,9 @@ def test_keuzelijst_vult_voorstel_en_hernoemen_toont_alleen_voorbeeld(qtbot, tmp
     assert panel.btn_rename.isEnabled() and panel.btn_rename.styleSheet() == GREEN_BUTTON
 
     panel.btn_rename.click()
-    plan = previews[0]
-    assert [s.new for s in plan.steps] == ["Atomic Blonde (2017) [imdbid-tt2406566]", "Atomic Blonde (2017) [imdbid-tt2406566].mkv"]
+    ops, _problems, can_execute = previews[0]
+    assert [Path(op.dst).name for op in ops] == ["Atomic Blonde (2017) [imdbid-tt2406566].mkv", "Atomic Blonde (2017) [imdbid-tt2406566]"]
+    assert not can_execute  # zonder hernoemdienst alleen een voorbeeld
     assert Path(selection.path).exists()  # niets hernoemd
 
 
@@ -159,3 +163,89 @@ def test_serie_toont_geen_mediabestandvelden(qtbot, tmp_path) -> None:
     qtbot.waitUntil(lambda: panel.details is not None)
     assert panel.ed_media_proposal.isHidden() and panel.lbl_media.isHidden()
     assert not panel.ed_proposal.isHidden()
+
+
+def test_hernoemen_uitvoeren_na_bevestiging(qtbot, tmp_path) -> None:
+    from media_tools.application.services.rename import RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    renamer = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
+    previews: list = []
+    panel = _panel(qtbot, fd.Proposal(ScanStatus.OK, "Atomic Blonde", 2017, "tt2406566"), [], previews, renamer, accept=True)
+    selection = _film(tmp_path, "Atomic Blonde", "atomic.blonde.mkv")
+    (Path(selection.path) / "atomic.blonde.nl.srt").write_bytes(b"")
+    panel.show_selection(selection)
+    qtbot.waitUntil(lambda: panel.details is not None)
+    panel.btn_lookup.click()
+    qtbot.waitUntil(lambda: panel.proposal is not None)
+    with qtbot.waitSignal(panel.renamed, timeout=3000) as signal:
+        panel.btn_rename.click()
+    _ops, problems, can_execute = previews[0]
+    assert can_execute and problems == []
+    old, new = signal.args
+    assert old == selection.path and Path(new).name == "Atomic Blonde (2017) [imdbid-tt2406566]"
+    assert sorted(p.name for p in Path(new).iterdir()) == [
+        "Atomic Blonde (2017) [imdbid-tt2406566].mkv", "Atomic Blonde (2017) [imdbid-tt2406566].nl.srt"]
+    assert renamer.last_undoable() is not None
+
+
+def test_annuleren_wijzigt_niets(qtbot, tmp_path) -> None:
+    from media_tools.application.services.rename import RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    renamer = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
+    previews: list = []
+    panel = _panel(qtbot, fd.Proposal(ScanStatus.OK, "Heat", 1995, "tt0113277"), [], previews, renamer, accept=False)
+    selection = _film(tmp_path, "Heat", "heat.mkv")
+    panel.show_selection(selection)
+    qtbot.waitUntil(lambda: panel.details is not None)
+    panel.btn_lookup.click()
+    qtbot.waitUntil(lambda: panel.proposal is not None)
+    panel.btn_rename.click()
+    qtbot.waitUntil(lambda: len(previews) == 1)
+    assert Path(selection.path, "heat.mkv").exists() and renamer.log.entries() == []
+
+
+def test_seriemap_alleen_voorbeeld(qtbot, tmp_path) -> None:
+    from media_tools.application.services.rename import RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    renamer = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
+    previews: list = []
+    panel = _panel(qtbot, fd.Proposal(ScanStatus.OK, "Bones", 2005, "tt0460627"), [], previews, renamer, accept=True)
+    (tmp_path / "Bones (2005)").mkdir()
+    panel.show_selection(FolderSelection("series", "Bones (2005)", str(tmp_path / "Bones (2005)"), 1))
+    qtbot.waitUntil(lambda: panel.details is not None)
+    panel.btn_lookup.click()
+    qtbot.waitUntil(lambda: panel.proposal is not None)
+    panel.btn_rename.click()
+    qtbot.waitUntil(lambda: len(previews) == 1)
+    assert previews[0][2] is False and (tmp_path / "Bones (2005)").exists()
+
+
+def test_renamedialog_vinkjes(qtbot, tmp_path) -> None:
+    from media_tools.application.services.rename import RenameOp
+    from media_tools.ui.rename_dialog import RenameDialog
+
+    ops = [RenameOp("bestand", str(tmp_path / "a.mkv"), str(tmp_path / "b.mkv")), RenameOp("map", str(tmp_path), str(tmp_path) + "-nieuw")]
+    dialog = RenameDialog(None, ops, ["let op"], [])
+    qtbot.addWidget(dialog)
+    assert dialog.btn_execute.isEnabled()
+    from PySide6.QtCore import Qt
+
+    dialog.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    assert [op.selected for op in dialog.selected_ops()] == [False, True]
+    dialog.table.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
+    assert not dialog.btn_execute.isEnabled()
+    blocked = RenameDialog(None, ops, [], ["'b.mkv' bestaat al"])
+    qtbot.addWidget(blocked)
+    assert not blocked.btn_execute.isEnabled()

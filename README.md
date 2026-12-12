@@ -41,8 +41,13 @@ Klik je een film, 3D-film of serie aan, dan toont het rechterpaneel de huidige n
 mediabestand. De naam is **rood** als map, mediabestand, jaartal of IMDb-ID niet volledig of juist
 zijn (doel: `Titel (Jaar) [imdbid-tt…]` voor map en videobestand, ook bij series),
 en anders groen. *Voorstel ophalen* zoekt bij de providers; bij meerdere mogelijkheden kies je uit
-een lijst met titel, jaar en IMDb-ID. *Hernoemen* toont nu alleen een voorbeeld: er wordt nog niets
-gewijzigd.
+een lijst met titel, jaar en IMDb-ID. *Hernoemen* (films en 3D) toont eerst een voorbeeld met
+vinkjes: map, videobestand en de ondertitels die bij het videobestand horen (taalcode en `.forced`
+blijven staan). Pas na *Hernoemen uitvoeren* wordt er iets gewijzigd: eerst volgt een hercontrole
+(bron nog aanwezig en ongewijzigd, doel bestaat niet: er wordt nooit overschreven), daarna de
+bestanden en als laatste de map. Mislukt een stap, dan worden de gedane stappen teruggezet. Elke actie
+komt in `rename-log.jsonl` in de app-map; *Bestand > Laatste hernoeming terugdraaien…* zet de laatste
+actie terug. Series tonen voorlopig alleen een voorbeeld.
 
 ## Metadata opvragen vanaf de commandline
 

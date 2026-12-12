@@ -42,6 +42,15 @@ def level_name(kind: str, depth: int) -> str:
     return LEVEL_NAMES.get(kind, {}).get(depth, "Map")
 
 
+def _moved(path: str, old: str, new: str) -> str:
+    if path == old:
+        return new
+    for sep in ("\\", "/"):
+        if path.startswith(old + sep):
+            return new + path[len(old):]
+    return path
+
+
 @dataclass(frozen=True)
 class FolderSelection:
     kind: str
@@ -204,10 +213,17 @@ class LibraryTree(QWidget):
                     stack.append(child)
         return paths
 
-    def refresh(self) -> None:
-        """Lees de mappen opnieuw; opengeklapte mappen en de selectie blijven zo veel mogelijk behouden."""
-        self._restore_expanded = self._expanded_paths()
-        self._restore_selected = self.selected_path()
+    def refresh(self, moved: tuple[str, str] | None = None) -> None:
+        """Lees de mappen opnieuw; opengeklapte mappen en de selectie blijven zo veel mogelijk behouden.
+        ``moved``: (oud pad, nieuw pad) van een zojuist hernoemde map, zodat die geselecteerd blijft."""
+        expanded = self._expanded_paths()
+        selected = self.selected_path()
+        if moved is not None:
+            old, new = moved
+            expanded = {_moved(p, old, new) for p in expanded}
+            selected = _moved(selected, old, new) if selected else new
+        self._restore_expanded = expanded
+        self._restore_selected = selected
         self._generation += 1
         self.model.removeRows(0, self.model.rowCount())
         self._populate_roots()
