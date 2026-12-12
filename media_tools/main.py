@@ -1,6 +1,6 @@
 """Enige productie-entrypoint van Media-ID.
 
-Zolang de UI nog niet bestaat, start dit de commandline-tool.
+Start de commandline-tool; de grafische app start met ``media-id gui`` of ``media-id-gui``.
 """
 
 from __future__ import annotations

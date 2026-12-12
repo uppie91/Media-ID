@@ -24,6 +24,17 @@ python -m pip install -e .
 python -m pytest
 ```
 
+## Grafische app (in opbouw)
+
+```bash
+media-id gui        # of: media-id-gui (zonder consolevenster)
+```
+
+Het startvenster toont Films, 3D en Series met de paden uit `config.json` en of ze bereikbaar zijn.
+Een klik opent per bibliotheek één venster met links de mappenboom (alleen mappen, een map wordt pas
+gelezen als je hem openklapt) en rechts de gegevens van de geselecteerde map. `F5` ververst.
+Alles is alleen-lezen; status, ID's en keuzes volgen in latere stappen.
+
 ## Metadata opvragen vanaf de commandline
 
 ```bash
