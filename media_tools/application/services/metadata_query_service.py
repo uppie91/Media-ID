@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from media_tools.application.ports.cache_store import CacheStore
 from media_tools.application.ports.metadata_provider import MetadataProvider
 from media_tools.domain.models import (
     CancelToken,
@@ -20,8 +21,9 @@ from media_tools.domain.models import (
 
 
 class MetadataQueryService:
-    def __init__(self, providers: Iterable[MetadataProvider]):
+    def __init__(self, providers: Iterable[MetadataProvider], cache: CacheStore | None = None):
         self._providers: dict[ProviderName, MetadataProvider] = {p.name: p for p in providers}
+        self.cache = cache  # alleen voor statistiek; het cachen zelf zit om de providers heen
 
     @property
     def providers(self) -> tuple[ProviderName, ...]:

@@ -10,10 +10,12 @@ de paden per computer verschillen. Voorbeeld::
         "series": ["\\\\\\\\RASNAS\\\\TVShows-on-RasNas12"]
       },
       "video_exts": ".mkv,.mp4,.m4v,.avi,...",
-      "subtitle_exts": ".srt,.sub,.idx,.ass,.ssa"
+      "subtitle_exts": ".srt,.sub,.idx,.ass,.ssa",
+      "cache": {"enabled": true, "ttl": 3600, "negative_ttl": 300, "max_entries": 2000}
     }
 
-Ontbreken ``video_exts``/``subtitle_exts``, dan gelden de standaardlijsten.
+Ontbreken ``video_exts``/``subtitle_exts``/``cache``, dan gelden de standaardwaarden.
+``cache``: geheugencache per opdracht; ``ttl`` en ``negative_ttl`` in seconden.
 (In JSON moet elke backslash dubbel: ``\\\\RASNAS\\Films`` wordt ``"\\\\\\\\RASNAS\\\\Films"``.)
 """
 
@@ -42,10 +44,38 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class CacheSettings:
+    enabled: bool = True
+    ttl: int = 3600  # 'gevonden' blijft zo lang geldig (seconden)
+    negative_ttl: int = 300  # 'niet gevonden' (seconden)
+    max_entries: int = 2000
+
+
+def _cache_settings(path: Path, raw: object) -> CacheSettings:
+    if raw is None:
+        return CacheSettings()
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: 'cache' moet een object zijn, bijv. {{\"enabled\": true, \"ttl\": 3600}}")
+    values = {}
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"{path}: cache.enabled moet true of false zijn")
+    values["enabled"] = enabled
+    for key in ("ttl", "negative_ttl", "max_entries"):
+        if key in raw:
+            value = raw[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ConfigError(f"{path}: cache.{key} moet een geheel getal van 0 of meer zijn")
+            values[key] = value
+    return CacheSettings(**values)
+
+
+@dataclass(frozen=True)
 class AppConfig:
     media: dict[str, tuple[str, ...]] = field(default_factory=dict)
     video_exts: tuple[str, ...] = DEFAULT_VIDEO_EXTS        # bepalen welke mappen film-/seizoensmappen zijn
     subtitle_exts: tuple[str, ...] = DEFAULT_SUBTITLE_EXTS  # ondertitels: tellen niet als video
+    cache: CacheSettings = field(default_factory=CacheSettings)
 
     def paths(self, kind: str) -> tuple[str, ...]:
         return self.media.get(kind, ())
@@ -82,6 +112,7 @@ def load_app_config(path: Path | None = None) -> AppConfig:
     overlap = set(exts["video_exts"]) & set(exts["subtitle_exts"])
     if overlap:
         raise ConfigError(f"{path}: {', '.join(sorted(overlap))} staat zowel in video_exts als in subtitle_exts; ondertitels horen alleen in subtitle_exts")
+    exts["cache"] = _cache_settings(path, raw.get("cache"))
     media = raw.get("media")
     if media is None:
         return AppConfig(**exts)
