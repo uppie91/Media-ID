@@ -95,3 +95,42 @@ def test_seizoen_hernoemen_na_seriemap(tmp_path: Path) -> None:
         "Breaking Bad - S01E01 - Pilot - (2008) - [imdbid-tt0959621] - [tvdbep-349232].nl.srt",
     ]
     assert service.undo(service.last_undoable()).ok and d.exists()
+
+
+def test_aflevering_zonder_eigen_imdb_krijgt_serie_imdb(tmp_path: Path) -> None:
+    """Besluit Jeroen 12-12-2026: geen eigen IMDb-ID -> die van de serie, plus de eigen tvdbep."""
+    import copy
+
+    from tests.unit.test_episodes import (
+        HttpRequest,
+        breaking_bad,
+        fixture,
+        omdb,
+        resp,
+        tvdb_pages,
+    )
+
+    season_json = copy.deepcopy(fixture("omdb/season_1.json"))
+    for ep in season_json["Episodes"]:
+        if ep["Episode"] == "2":
+            ep["imdbID"] = "N/A"
+
+    def omdb_zonder_e02(request: HttpRequest):
+        if request.params.get("i") == "tt0903747" and "Season" in request.params:
+            return resp(200, season_json)
+        return omdb(request)
+
+    t = (breaking_bad()
+         .add("GET", "/", omdb_zonder_e02)
+         .add("GET", "/v4/series/81189/episodes/official", tvdb_pages)
+         .add("GET", "/3/tv/1396/season/1", resp(200, fixture("tmdb/season_1.json")))
+         .add("GET", "/shows/169/episodes", resp(200, fixture("tvmaze/episodes.json"))))
+    d = _season(tmp_path, "breaking.bad.s01e01.mkv", "breaking.bad.s01e02.mkv")
+    details = inspect_folder("series", d.name, str(d), 2, list_entries)
+    proposal = lookup_season(fast_service(KEYS, t), details)
+    by_video = {ep.video: ep for ep in proposal.episodes}
+    e01, e02 = by_video["breaking.bad.s01e01.mkv"], by_video["breaking.bad.s01e02.mkv"]
+    assert "[imdbid-tt0959621]" in e01.new and not e01.imdb_from_series
+    assert "[imdbid-tt0903747]" in e02.new and "[tvdbep-" in e02.new and e02.imdb_from_series
+    assert "IMDb-ID van de serie" in e02.note
+    assert any("1 aflevering zonder eigen IMDb-ID" in n for n in proposal.notes)

@@ -479,8 +479,7 @@ class DetailPanel(QWidget):
         if proposal is None:
             rows = [(v, "", "") for v in details.video_files]
         else:
-            rows = [(ep.video, ep.new or "", ep.remark if ep.new is None or ep.status is not ScanStatus.OK else "")
-                    for ep in proposal.episodes]
+            rows = [(ep.video, ep.new or "", ep.note) for ep in proposal.episodes]
         self.episodes.setRowCount(len(rows))
         for row, (old, new, remark) in enumerate(rows):
             current = QTableWidgetItem(old)
@@ -494,6 +493,8 @@ class DetailPanel(QWidget):
             self.episodes.setItem(row, 1, proposed)
             note = QTableWidgetItem(remark)
             note.setToolTip(remark)
+            if remark:
+                note.setForeground(QColor(ORANGE))
             self.episodes.setItem(row, 2, note)
 
     def _on_season(self, token: int, proposal: SeasonProposal) -> None:
