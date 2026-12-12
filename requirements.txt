@@ -1,4 +1,3 @@
 # Runtime-dependencies (zie spec §3.12). Versiegrenzen per major-versie.
 PySide6>=6.7,<7
 requests>=2.32,<3
-beautifulsoup4>=4.12,<5
