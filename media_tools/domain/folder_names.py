@@ -21,6 +21,52 @@ from media_tools.domain.models import ProviderIds, normalize_imdb_id
 
 MIN_YEAR, MAX_YEAR = 1880, 2100
 
+# Standaardextensies; in config.json te overschrijven met "video_exts" en "subtitle_exts".
+DEFAULT_VIDEO_EXTS = (
+    ".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".flv", ".webm", ".3gp", ".3g2",
+    ".m2ts", ".mts", ".mk3d", ".ogv", ".vob", ".divx", ".xvid", ".iso",
+)
+DEFAULT_SUBTITLE_EXTS = (".srt", ".sub", ".idx", ".ass", ".ssa")
+
+
+def parse_extensions(value: str | list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """'.mkv, mp4,.AVI' of ['.mkv', 'mp4'] -> ('.mkv', '.mp4', '.avi'). Lege onderdelen vallen weg."""
+    parts = value.split(",") if isinstance(value, str) else list(value)
+    out: list[str] = []
+    for part in parts:
+        ext = str(part).strip().casefold()
+        if not ext:
+            continue
+        ext = ext if ext.startswith(".") else "." + ext
+        if ext not in out:
+            out.append(ext)
+    return tuple(out)
+
+
+_SEASON_NUMBER = re.compile(
+    r"^(?:season|seizoen|series|serie|staffel|saison|temporada|stagione|sezon)[\s._-]*(\d{1,3})(?!\d)"
+    r"|^s(\d{1,3})(?!\d)(?![e\d])",
+    re.IGNORECASE,
+)
+_SPECIALS = re.compile(r"^(?:specials?|season[\s._-]*specials?|seizoen[\s._-]*specials?)\b", re.IGNORECASE)
+_EXTRAS = re.compile(r"^(?:extras?|featurettes?|bonus|behind[\s._-]the[\s._-]scenes|deleted[\s._-]scenes|trailers?)\b", re.IGNORECASE)
+
+
+def is_extras_folder(name: str) -> bool:
+    return bool(_EXTRAS.match(name.strip()))
+
+
+def season_number_from_folder(name: str) -> int | None:
+    """'Season 01' -> 1, 'Seizoen 3 (2012)' -> 3, 'S02' -> 2, 'Series 1' -> 1, 'Specials' -> 0.
+    ``None`` als de naam geen seizoen aanduidt (ook voor 'Extras')."""
+    text = name.strip()
+    if _SPECIALS.match(text):
+        return 0
+    match = _SEASON_NUMBER.match(text)
+    if not match:
+        return None
+    return int(match.group(1) or match.group(2))
+
 _ID_PATTERNS = {
     "imdb": re.compile(r"[\[{(]\s*imdb(?:id)?[-=: ]\s*(tt\d{7,})\s*[\]})]", re.I),
     "tmdb": re.compile(r"[\[{(]\s*tmdb(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),
@@ -68,6 +114,7 @@ class ScannedFolder:
     error: str | None = None  # map kon niet worden gelezen
     role: FolderRole = FolderRole.MEDIA
     videos: int = 0  # aantal videobestanden direct in deze map
+    subtitles: int = 0  # aantal ondertitelbestanden direct in deze map
 
 
 def _strip_ids(text: str) -> tuple[str, ProviderIds]:

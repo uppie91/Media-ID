@@ -123,6 +123,14 @@ hernoemd of geschreven. Hetzelfde mechanisme voor `films`, `3d` en `series`:
 - Losse videobestanden worden op bestandsnaam opgezocht (opmerking "los bestand"); bij series worden ze overgeslagen.
 - Series: seizoensmappen (`Season 1`, `Seizoen 01`, `Series 1`, `Specials`, ...) horen bij de map erboven; die
   serie-map wordt één regel met het aantal seizoenen.
+- `scan series --seizoenen [--volgorde official|dvd|absolute]`: per seizoensmap het seizoennummer uit de naam
+  (`Season 01`, `Seizoen 1`, `S01`, `Series 1`, `Specials` = 0) met de seizoen-ID's van TVDB, TMDb en TVMaze, het
+  jaar en het aantal video's naast het aantal afleveringen (bij seizoen 0 alleen echte specials). Dubbele
+  seizoennummers geven `FOUT`, onbekende seizoenen `NIET GEVONDEN`, seizoenen zonder map `ONTBREEKT`. Staat er een ID
+  in de naam van de seriemap (`{imdb-tt…}`, `[tvdbid-…]`), dan wordt de serie daarmee opgezocht.
+- Welke bestanden video of ondertitel zijn, staat in `config.json`: `"video_exts": ".mkv,.mp4,..."` en
+  `"subtitle_exts": ".srt,.sub,.idx,.ass,.ssa"` (zonder deze regels gelden die standaardlijsten). Een map met alleen
+  ondertitels is geen film- of seizoensmap.
 - Het jaarbereik in de naam van een genre-/collectiemap wordt vergeleken met de oudste en nieuwste jaartallen in de
   namen eronder (tweede tabel).
 

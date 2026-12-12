@@ -10,13 +10,12 @@ in de mapnaam staan worden niet gebruikt om te zoeken, alleen om het resultaat m
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from media_tools.application.services.identification_service import Identification, IdentificationService
-from media_tools.domain.folder_names import FolderRole, ScannedFolder, parse_folder_name
-from media_tools.domain.models import CancelToken, LookupStatus, MediaKind, ProviderIds
+from media_tools.application.services.identification_service import PRIMARY_ORDER, Identification, IdentificationService
+from media_tools.domain.folder_names import FolderRole, ScannedFolder, is_extras_folder, parse_folder_name, season_number_from_folder
+from media_tools.domain.models import CancelToken, LookupStatus, MediaKind, ProviderIds, ProviderName
 
 SEARCHABLE = (LookupStatus.FOUND, LookupStatus.NOT_FOUND)
 # Moderne 3D-films (digitale 3D) bestaan vanaf ongeveer 2003. Zonder jaartal in de mapnaam kijken we
@@ -33,6 +32,7 @@ class ScanStatus(str, Enum):
     ERROR = "FOUT"          # map onleesbaar of providers onbereikbaar
     EMPTY = "LEEG"          # map zonder videobestanden
     SKIPPED = "OVERGESLAGEN"  # niet opgezocht (bijv. los afleveringsbestand)
+    MISSING = "ONTBREEKT"   # seizoen bestaat bij de provider, maar er is geen map voor
 
 
 @dataclass(frozen=True)
@@ -61,17 +61,16 @@ def _is_3d(folder: ScannedFolder) -> bool:
 
 # --- eenheden ------------------------------------------------------------------------
 
-SEASON_FOLDER = re.compile(
-    r"^(?:(?:season|seizoen|series|serie|staffel|saison|s)[\s._-]*\d{1,3}\b|specials?\b|extras?\b|featurettes?\b|bonus\b)",
-    re.IGNORECASE,
-)
-
-
 @dataclass(frozen=True)
 class ScanUnit:
     folder: ScannedFolder
     note: str = ""      # bijv. 'los bestand', '5 seizoenen'
     identify: bool = True
+    seasons: tuple[ScannedFolder, ...] = ()  # series: de seizoens- en extra'smappen eronder
+
+
+def _season_like(name: str) -> bool:
+    return season_number_from_folder(name) is not None or is_extras_folder(name)
 
 
 def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
@@ -93,7 +92,7 @@ def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
                 units.append(ScanUnit(e, "los bestand", identify=False))
             else:
                 units.append(ScanUnit(e, "los bestand"))
-        elif kind is MediaKind.SERIES and SEASON_FOLDER.match(e.name) and os.path.dirname(e.path) and os.path.dirname(e.relative):
+        elif kind is MediaKind.SERIES and _season_like(e.name) and os.path.dirname(e.relative):
             key = os.path.dirname(e.path)
             if key not in series:
                 parent = os.path.dirname(e.relative)
@@ -106,9 +105,10 @@ def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
     out = []
     for u in units:
         if u.note == "__serie__":
-            seasons = series[u.folder.path]
-            n = sum(1 for s in seasons if not re.match(r"^(extras?|featurettes?|bonus)\b", s.name, re.I))
-            u = replace(u, folder=replace(u.folder, videos=sum(s.videos for s in seasons)), note=f"{n} {'seizoen' if n == 1 else 'seizoenen'}")
+            seasons = tuple(series[u.folder.path])
+            n = sum(1 for s in seasons if not is_extras_folder(s.name))
+            u = replace(u, folder=replace(u.folder, videos=sum(s.videos for s in seasons)),
+                        note=f"{n} {'seizoen' if n == 1 else 'seizoenen'}", seasons=seasons)
         out.append(u)
     return sorted(out, key=lambda u: u.folder.relative.casefold())
 
@@ -147,9 +147,11 @@ def check_ranges(entries: list[ScannedFolder], units: list[ScanUnit]) -> list[Ra
 
 def identify_folder(
     ident: IdentificationService, folder: ScannedFolder, cancel: CancelToken | None = None, three_d: bool = False,
-    kind: MediaKind = MediaKind.MOVIE, note: str = "",
+    kind: MediaKind = MediaKind.MOVIE, note: str = "", use_ids: bool = False,
 ) -> FolderResult:
-    """``three_d``: de map staat in een 3D-verzameling (ook zonder '3D' in de naam)."""
+    """``three_d``: de map staat in een 3D-verzameling (ook zonder '3D' in de naam).
+    ``use_ids``: staan er ID's in de naam ({imdb-tt...}, [tvdbid-...]), dan wordt daarmee opgezocht
+    in plaats van op titel (betrouwbaarder); anders dienen ze alleen ter vergelijking."""
     if folder.error:
         return FolderResult(folder, ScanStatus.ERROR, remark=folder.error)
     if folder.role is FolderRole.EMPTY:
@@ -157,6 +159,10 @@ def identify_folder(
     parsed = folder.parsed
     if parsed is None or not parsed.title:
         return FolderResult(folder, ScanStatus.NOT_FOUND, remark="geen titel in mapnaam")
+    if use_ids and any(getattr(parsed.ids, k) for k in ("imdb", "tmdb", "tvdb")):
+        by_ids = _identify_by_ids(ident, folder, kind, note, cancel)
+        if by_ids is not None:
+            return by_ids
     min_year = FIRST_3D_YEAR if kind is MediaKind.MOVIE and (three_d or _is_3d(folder)) else None
     result = ident.identify(kind, parsed.title, parsed.year, cancel, min_year)
     if result.chosen is None and not result.options and any(r.status in SEARCHABLE for r in result.searches.values()):
@@ -192,3 +198,22 @@ def identify_folder(
     elif any(getattr(parsed.ids, k) for k in ("imdb", "tmdb", "tvdb")):
         remarks.insert(1 if note else 0, "ID's in mapnaam kloppen")
     return FolderResult(folder, status, chosen.title, chosen.year, result.ids, "; ".join(remarks), result)
+
+
+def _identify_by_ids(ident: IdentificationService, folder: ScannedFolder, kind: MediaKind, note: str, cancel) -> FolderResult | None:
+    parsed = folder.parsed
+    ids, details = ident.resolve(kind, parsed.ids, cancel)
+    record = next((r.value for p in PRIMARY_ORDER[kind] + (ProviderName.TVMAZE,) if (r := details.get(p)) is not None and r.ok), None)
+    if record is None:
+        return None  # ID onbekend bij alle providers: dan toch op titel zoeken
+    remarks = [note] if note else []
+    remarks.append("opgezocht met ID uit mapnaam")
+    status = ScanStatus.OK
+    diffs = _id_differences(parsed.ids, ids)
+    if diffs:
+        status = ScanStatus.MISMATCH
+        remarks.extend(diffs)
+    if parsed.year is not None and record.year is not None and record.year != parsed.year:
+        status = ScanStatus.CHECK if status is ScanStatus.OK else status
+        remarks.append(f"jaar gevonden {record.year}")
+    return FolderResult(folder, status, record.title, record.year, ids, "; ".join(remarks))

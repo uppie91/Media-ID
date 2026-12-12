@@ -395,3 +395,117 @@ def test_spellingsvariant_niet_bij_twijfel_of_ander_jaar():
     twins = HOTEL + [{"id": 99, "title": "Hotel Transylvania", "release_date": "2030-01-01"}]
     assert scan_one("Hotel Transsylvania", {"Hotel": twins}).status is ScanStatus.NOT_FOUND
     assert scan_one("Hotel Transsylvanie", {"Hotel": [{"id": 5, "title": "Hotel California", "release_date": "2000-01-01"}]}).status is ScanStatus.NOT_FOUND
+
+
+# --- seizoensmappen (scan series --seizoenen) -------------------------------------------
+
+from media_tools.application.services.season_folders import match_season_folders
+from media_tools.domain.folder_names import DEFAULT_SUBTITLE_EXTS, parse_extensions, season_number_from_folder
+from tests.unit.test_seasons import IDS, MZ, TM, TV, doctor_who, ok, rec, StubQueries
+from media_tools.domain.models import SeasonOrder
+
+
+@pytest.mark.parametrize("name, number", [
+    ("Season 01", 1), ("Seizoen 3 (2012)", 3), ("S02", 2), ("Series 1", 1), ("Staffel 10", 10), ("Season.02", 2),
+    ("Specials", 0), ("Season Specials", 0), ("Extras", None), ("S01E01", None), ("Season 1080p", None), ("Sherlock", None),
+])
+def test_seizoennummer_uit_mapnaam(name, number):
+    assert season_number_from_folder(name) == number
+
+
+def season_dir(name, videos):
+    return ScannedFolder(f"/x/Serie/{name}", name, f"Serie/{name}", parse_folder_name(name), videos=videos)
+
+
+def by_folder(results):
+    return {(r.folder.name if r.folder else None, r.number): r for r in results}
+
+
+def test_seizoensmappen_krijgen_seizoen_ids():
+    folders = (season_dir("Season 01", 13), season_dir("Season 02", 12), season_dir("Extras", 3))
+    res = by_folder(match_season_folders(doctor_who(), IDS, folders))
+    s1 = res[("Season 01", 1)]
+    assert s1.status is ScanStatus.OK and s1.ids == {TV: 12346, TM: 3624, MZ: 5001} and s1.year == 2005 and s1.episodes == 13
+    s2 = res[("Season 02", 2)]
+    assert s2.status is ScanStatus.CHECK and s2.ids[TV] == 12347 and "12 video's, 13 afleveringen" in s2.remark
+    assert res[("Extras", None)].status is ScanStatus.SKIPPED
+
+
+def test_dubbel_onbekend_en_ontbrekend_seizoen():
+    folders = (season_dir("Season 1", 13), season_dir("S01", 13), season_dir("Season 7", 10), season_dir("Diversen", 2))
+    res = by_folder(match_season_folders(doctor_who(), IDS, folders))
+    assert res[("Season 1", 1)].status is ScanStatus.ERROR and "2 mappen" in res[("Season 1", 1)].remark
+    assert res[("S01", 1)].status is ScanStatus.ERROR
+    assert res[("Season 7", 7)].status is ScanStatus.NOT_FOUND and "wel: 0, 1, 2" in res[("Season 7", 7)].remark
+    assert res[("Diversen", None)].status is ScanStatus.CHECK
+    missing = res[(None, 2)]
+    assert missing.status is ScanStatus.MISSING and missing.ids[TV] == 12347
+    assert (None, 0) not in res  # specials zonder map worden niet gemeld
+
+
+def test_dubbel_seizoennummer_bij_provider_geeft_geen_id():
+    queries = StubQueries({SeasonOrder.DVD: {TV: ok(TV, rec(TV, 1, 900, SeasonOrder.DVD), rec(TV, 1, 901, SeasonOrder.DVD))}})
+    r = match_season_folders(queries, IDS, (season_dir("Season 1", 5),), SeasonOrder.DVD)[0]
+    assert r.status is ScanStatus.ERROR and TV not in r.ids and "meer dan eens" in r.remark
+
+
+def test_zonder_tvdb_wordt_tmdb_gebruikt():
+    queries = StubQueries({SeasonOrder.OFFICIAL: {TM: ok(TM, rec(TM, 1, 3624, year=2005, count=13))}})
+    r = match_season_folders(queries, IDS, (season_dir("Season 1", 13),))[0]
+    assert r.status is ScanStatus.OK and r.ids == {TM: 3624} and r.episodes == 13 and "TVDB niet beschikbaar" in r.remark
+
+
+def test_extensies_uit_config(tmp_path):
+    assert parse_extensions(".MKV, mp4,,.avi") == (".mkv", ".mp4", ".avi")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"video_exts": ".mkv,.mp4", "subtitle_exts": [".srt"]}))
+    cfg = load_app_config(path)
+    assert cfg.video_exts == (".mkv", ".mp4") and cfg.subtitle_exts == (".srt",)
+    path.write_text(json.dumps({"media": {}}))
+    assert load_app_config(path).subtitle_exts == DEFAULT_SUBTITLE_EXTS
+    path.write_text(json.dumps({"video_exts": ".mkv,.srt"}))
+    with pytest.raises(ConfigError, match="subtitle_exts"):
+        load_app_config(path)
+
+
+def test_alleen_ondertitels_is_geen_mediamap_en_eigen_extensies(tmp_path):
+    make_tree(tmp_path, "Film (2000)/film.mkv", "Film (2000)/film.srt", "Subs only (2001)/x.srt", "Raar (2002)/x.xyz")
+    found = {f.name: f for f in scan_media(str(tmp_path))}
+    assert found["Film (2000)"].role is FolderRole.MEDIA and found["Film (2000)"].subtitles == 1
+    assert found["Subs only (2001)"].role is FolderRole.EMPTY and found["Raar (2002)"].role is FolderRole.EMPTY
+    found = {f.name: f for f in scan_media(str(tmp_path), video_exts=(".xyz",))}
+    assert found["Raar (2002)"].role is FolderRole.MEDIA and found["Film (2000)"].role is FolderRole.EMPTY
+
+
+def test_cli_scan_series_seizoenen(cli_env, monkeypatch):
+    import media_tools.cli_scan as cli_scan
+
+    make_tree(cli_env / "TV", "Doctor Who (2005) {imdb-tt0436992}/Season 01/e1.mkv", "Doctor Who (2005) {imdb-tt0436992}/Season 01/e2.mkv",
+              "Doctor Who (2005) {imdb-tt0436992}/Season 03/e1.mkv")
+
+    class FakeIdent:
+        def __init__(self, service):
+            pass
+
+        def resolve(self, kind, ids, cancel=None):
+            from media_tools.domain.models import SeriesRecord
+            record = SeriesRecord(TV, "Doctor Who", 2005, IDS)
+            return IDS, {TV: LookupResult(TV, LookupStatus.FOUND, record)}
+
+    monkeypatch.setattr(cli_scan, "IdentificationService", FakeIdent)
+    monkeypatch.setattr(cli_scan, "match_season_folders", lambda service, ids, folders, order: match_season_folders(doctor_who(), ids, folders, order))
+    out = io.StringIO()
+    code = main(["scan", "series", "--pad", str(cli_env / "TV"), "--seizoenen", "--csv", str(cli_env / "s.csv")], service=fast_service(KEYS, FakeTransport()), out=out)
+    text = out.getvalue()
+    assert code == 0
+    assert "opgezocht met ID uit mapnaam" in text and "1 seizoen" not in text and "2 seizoenen" in text
+    line = next(l for l in text.splitlines() if "Season 01" in l)
+    assert "12346" in line and "3624" in line and "5001" in line and "LET OP" in line  # 2 video's, 13 afleveringen
+    assert "Season 03" in text and "NIET GEVONDEN" in text and "ONTBREEKT" in text
+    csv_lines = (cli_env / "s.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert csv_lines[0].startswith("Scanpad;Serie;Seizoensmap;Seiz;TVDB")
+
+
+def test_specialsmap_is_seizoen_0():
+    r = match_season_folders(doctor_who(), IDS, (season_dir("Specials", 4),))[0]
+    assert r.number == 0 and r.ids[TV] == 12345 and r.episodes is not None

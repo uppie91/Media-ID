@@ -21,6 +21,7 @@ Voorbeelden::
     media-id query seizoenen --tvdb 81189 --volgorde dvd
     media-id query afleveringen --imdb tt0903747 --seizoen 1
     media-id scan films --max 20                            (mappen uit config.json; alleen-lezen)
+    media-id scan series --seizoenen --max 5                (seizoensmappen met seizoen-ID's)
     media-id scan films --pad "\\\\RASNAS\\Films-on-RasNas12" --csv films.csv
 """
 
@@ -96,6 +97,8 @@ def _parser() -> argparse.ArgumentParser:
     sc.add_argument("--max", type=int, help="zoek alleen de eerste N films/series op (handig om te testen)")
     sc.add_argument("--diepte", type=int, default=6, help="hoe diep genre-/collectiemappen worden doorzocht (standaard 6)")
     sc.add_argument("--csv", help="schrijf de tabel ook naar dit CSV-bestand (puntkomma's, opent in Excel)")
+    sc.add_argument("--seizoenen", action="store_true", help="series: per seizoensmap het seizoennummer en de seizoen-ID's (TVDB/TMDb/TVMaze)")
+    sc.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value, help="seizoensvolgorde bij --seizoenen")
     sc.add_argument("--json", action="store_true", help="uitvoer als JSON")
 
     ctl = sub.add_parser("controle", help="live controle van een vaste lijst lastige titels")
@@ -680,6 +683,8 @@ def _config_command(action: str, secrets_path, config_path, out: TextIO) -> int:
     for kind in sorted(set(config.media) | {"films", "3d", "series"}):
         paths = config.paths(kind)
         print(f"  {kind:8} {', '.join(paths) if paths else '-'}", file=out)
+    print(f"\nVideo:        {','.join(config.video_exts)}", file=out)
+    print(f"Ondertitels:  {','.join(config.subtitle_exts)}", file=out)
     return 0
 
 
@@ -708,15 +713,14 @@ def main(
         return _config_command(args.actie, path, config_path, out)
 
     scan_paths: list[str] = []
+    app_config = None
     if args.cmd == "scan":
-        if args.pad:
-            scan_paths = list(args.pad)
-        else:
-            try:
-                scan_paths = list(load_app_config(config_path).paths(args.soort))
-            except ConfigError as exc:
-                print(f"Fout: {exc}", file=sys.stderr)
-                return 2
+        try:
+            app_config = load_app_config(config_path)
+        except ConfigError as exc:
+            print(f"Fout: {exc}", file=sys.stderr)
+            return 2
+        scan_paths = list(args.pad) if args.pad else list(app_config.paths(args.soort))
         if not scan_paths:
             print(f"Fout: geen paden voor '{args.soort}'. Vul media.{args.soort} in {config_path} "
                   "(maak het bestand aan met 'media-id config init') of geef --pad.", file=sys.stderr)
@@ -735,7 +739,7 @@ def main(
     if args.cmd == "scan":
         from media_tools.cli_scan import run_scan
 
-        return run_scan(args, scan_paths, service, out)
+        return run_scan(args, scan_paths, service, out, app_config)
 
     if args.cmd == "controle":
         from pathlib import Path
