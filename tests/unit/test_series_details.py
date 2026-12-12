@@ -53,7 +53,8 @@ def test_voorstel_seizoen_met_afleveringen_en_ondertitels(tmp_path: Path) -> Non
     assert by_video["random.mkv"].new is None
 
     ops, notes = season_rename_ops(details, proposal)
-    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "aflevering", "seizoen"]  # map als laatste
+    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "aflevering", "seizoen", "serie"]  # mappen als laatste
+    assert Path(ops[-1].dst).name == "Breaking Bad (2008) [imdbid-tt0903747]"
     assert any("random.mkv" in n for n in notes)
     assert all(Path(op.src).exists() for op in ops)  # er is niets hernoemd
 
@@ -64,3 +65,27 @@ def test_seizoen_zonder_nummer(tmp_path: Path) -> None:
     details = inspect_folder("series", d.name, str(d), 2, list_entries)
     assert details.season_number is None and "geen seizoennummer in de mapnaam" in details.problems
     assert lookup_season(fast_service(KEYS, transport()), details).folder_name is None
+
+
+def test_seizoen_en_seriemap_samen_uitvoerbaar_met_generiek_mechanisme(tmp_path: Path) -> None:
+    """Het generieke mechanisme kan seizoen + seriemap in één keer (uitvoeren staat in de GUI nog uit)."""
+    from media_tools.application.services.rename import RenameService
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    d = _season(tmp_path, "breaking.bad.s01e01.720p.mkv", "breaking.bad.s01e01.720p.nl.srt")
+    details = inspect_folder("series", d.name, str(d), 2, list_entries)
+    ops, _ = season_rename_ops(details, lookup_season(fast_service(KEYS, transport()), details))
+    service = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
+    prepared, problems = service.prepare(ops)
+    assert problems == []
+    assert service.apply(prepared).ok
+    serie = tmp_path / "Breaking Bad (2008) [imdbid-tt0903747]"
+    season = serie / "Breaking Bad Season 01 (2008) [imdbid-tt0903747] [tvdbs-30273]"
+    assert sorted(p.name for p in season.iterdir()) == [
+        "Breaking Bad - S01E01 - Pilot - (2008) - [imdbid-tt0959621] - [tvdbep-349232].mkv",
+        "Breaking Bad - S01E01 - Pilot - (2008) - [imdbid-tt0959621] - [tvdbep-349232].nl.srt",
+    ]
+    assert service.undo(service.last_undoable()).ok and d.exists()

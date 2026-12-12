@@ -36,7 +36,12 @@ from media_tools.application.services.folder_details import (
     rename_plan,
 )
 from media_tools.application.services.folder_identification import ScanStatus
-from media_tools.application.services.rename import RenameOp, RenameResult
+from media_tools.application.services.rename import (
+    RenameOp,
+    RenameResult,
+    name_of,
+    parent_of,
+)
 from media_tools.application.services.series_details import (
     SeasonProposal,
     season_rename_ops,
@@ -517,6 +522,9 @@ class DetailPanel(QWidget):
             parts = list(details.problems) if not details.complete else []
             if proposal.folder_name != details.name and details.complete:
                 parts.append("mapnaam wijkt af van het voorstel")
+            series_name = name_of(parent_of(details.path))
+            if proposal.series_folder_name and proposal.series_folder_name != series_name:
+                parts.append("seriemap wijkt af van het voorstel")
             if wrong:
                 parts.append(f"{wrong} {'afleveringsnaam' if wrong == 1 else 'afleveringsnamen'} niet juist")
             _colored(self.lbl_status, "⚠ " + ", ".join(parts or ["niet volledig"]), RED)
@@ -525,6 +533,8 @@ class DetailPanel(QWidget):
             info += f" {proposal.series_imdb}"
         if proposal.tvdb_season:
             info += f"; TVDB-seizoen {proposal.tvdb_season}"
+        if proposal.series_folder_name:
+            info += f"\nVoorstel seriemap: {proposal.series_folder_name}"
         extra = "; ".join(n for n in (proposal.remark, *proposal.notes) if n)
         color = None if proposal.status is ScanStatus.OK else ORANGE
         _colored(self.lbl_remark, info + (f"\n{extra}" if extra else ""), color, bold=False)
