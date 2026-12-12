@@ -249,3 +249,49 @@ def test_renamedialog_vinkjes(qtbot, tmp_path) -> None:
     blocked = RenameDialog(None, ops, [], ["'b.mkv' bestaat al"])
     qtbot.addWidget(blocked)
     assert not blocked.btn_execute.isEnabled()
+
+
+def test_seizoensmap_voorstel_met_afleveringen_alleen_voorbeeld(qtbot, tmp_path) -> None:
+    from media_tools.application.services.rename import RenameService
+    from media_tools.application.services.series_details import (
+        EpisodeProposal,
+        SeasonProposal,
+    )
+    from media_tools.infrastructure.filesystem.renamer import (
+        JsonlRenameLog,
+        LocalFileSystem,
+    )
+
+    season_dir = tmp_path / "Bones (2005)" / "Season 1"
+    season_dir.mkdir(parents=True)
+    (season_dir / "bones.s01e01.mkv").write_bytes(b"")
+    (season_dir / "bones.s01e01.nl.srt").write_bytes(b"")
+    new_ep = "Bones - S01E01 - Pilot - (2005) - [imdbid-tt0756254] - [tvdbep-305813].mkv"
+    proposal = SeasonProposal(
+        ScanStatus.OK, "", "Bones", 2005, "tt0460627", 1, 2005, 12345,
+        "Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-12345]",
+        (EpisodeProposal("bones.s01e01.mkv", new_ep, ScanStatus.OK, "", (("bones.s01e01.nl.srt", new_ep[:-4] + ".nl.srt"),)),),
+    )
+    renamer = RenameService(LocalFileSystem(), JsonlRenameLog(tmp_path / "log.jsonl"))
+    previews: list = []
+    panel = _panel(qtbot, fd.Proposal(ScanStatus.NOT_FOUND), [], previews, renamer, accept=True)
+    panel.services.lookup_season = lambda details: proposal
+    panel.show_selection(FolderSelection("series", "Season 1", str(season_dir), 2))
+    qtbot.waitUntil(lambda: panel.details is not None)
+    assert not panel.episodes.isHidden() and panel.ed_title.isHidden()
+    assert RED in panel.lbl_current.styleSheet() and panel.btn_lookup.styleSheet() == GREEN_BUTTON
+    assert panel.episodes.item(0, 0).text() == "bones.s01e01.mkv"
+
+    panel.btn_lookup.click()
+    qtbot.waitUntil(lambda: panel.season_proposal is not None)
+    assert panel.ed_proposal.text() == "Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-12345]"
+    assert panel.episodes.item(0, 1).text() == new_ep
+    assert "afleveringsnaam niet juist" in panel.lbl_status.text()
+    assert panel.btn_rename.isEnabled()
+
+    panel.btn_rename.click()
+    qtbot.waitUntil(lambda: len(previews) == 1)
+    ops, problems, can_execute = previews[0]
+    assert [op.kind for op in ops] == ["aflevering", "ondertitel", "seizoen"] and problems == []
+    assert can_execute is False  # series: alleen voorbeeld
+    assert (season_dir / "bones.s01e01.mkv").exists() and renamer.log.entries() == []

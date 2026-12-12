@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -36,6 +37,10 @@ from media_tools.application.services.folder_details import (
 )
 from media_tools.application.services.folder_identification import ScanStatus
 from media_tools.application.services.rename import RenameOp, RenameResult
+from media_tools.application.services.series_details import (
+    SeasonProposal,
+    season_rename_ops,
+)
 from media_tools.domain.folder_names import parse_folder_name
 from media_tools.domain.models import Candidate, normalize_imdb_id
 from media_tools.ui.background import run_in_background
@@ -58,6 +63,8 @@ class DetailServices:
     confirm: Callable[[Proposal, Candidate], Proposal]
     # Toont de keuzelijst (UI-thread); ``None`` = niets gekozen. Vervangbaar in tests.
     choose: Callable[[QWidget, str, tuple[Candidate, ...]], Candidate | None] | None = None
+    # Seizoensmap: serie + seizoen + afleveringen opzoeken (achtergrond).
+    lookup_season: Callable[[FolderDetails], SeasonProposal] | None = None
     # Hernoemen: voorbeeld voorbereiden en uitvoeren (achtergrond). ``None`` = alleen voorbeeld tonen.
     prepare: Callable[[list[RenameOp]], tuple[list[RenameOp], list[str]]] | None = None
     apply: Callable[[list[RenameOp]], RenameResult] | None = None
@@ -178,6 +185,16 @@ class DetailPanel(QWidget):
         form.addRow("", self.lbl_remark)
         form.addRow("Pad:", self.lbl_path)
         layout.addLayout(form)
+        self.episodes = QTableWidget(0, 3, self)
+        self.episodes.setHorizontalHeaderLabels(["Huidige naam aflevering", "Voorstel naam aflevering", "Opmerking"])
+        self.episodes.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.episodes.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        eh = self.episodes.horizontalHeader()
+        eh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        eh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        eh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        layout.addWidget(self.episodes)
+        self.season_proposal: SeasonProposal | None = None
         self._edits = (self.ed_title, self.ed_year, self.ed_imdb)
         for edit in self._edits:
             edit.textEdited.connect(self._update_proposal)
@@ -200,6 +217,8 @@ class DetailPanel(QWidget):
     def _reset(self) -> None:
         self.details = None
         self.proposal = None
+        self.season_proposal = None
+        self.episodes.setRowCount(0)
         for edit in (*self._edits, self.ed_proposal, self.ed_media_proposal):
             edit.clear()
         self.lbl_remark.clear()
@@ -209,20 +228,28 @@ class DetailPanel(QWidget):
         self.lbl_level.clear()
         self.lbl_path.clear()
 
+    def _is_season(self) -> bool:
+        return self.details is not None and self.details.type is FolderType.SEASON
+
     def _set_editable(self, visible: bool) -> None:
         movie = visible and self.details is not None and self.details.type is FolderType.MOVIE
-        for widget in (*self._edits, self.ed_proposal, self.btn_lookup, self.btn_rename, self.lbl_note):
-            widget.setVisible(visible)
+        season = visible and self._is_season()
         layout = self.layout().itemAt(1).layout()
+
+        def show(widget, on: bool) -> None:
+            widget.setVisible(on)
+            label = layout.labelForField(widget)
+            if label is not None:
+                label.setVisible(on)
+
+        for widget in (self.btn_lookup, self.btn_rename, self.lbl_note):
+            widget.setVisible(visible)
+        show(self.ed_proposal, visible)
+        for widget in self._edits:
+            show(widget, visible and not season)
         for widget in (self.lbl_media, self.ed_media_proposal):
-            widget.setVisible(movie)
-            label = layout.labelForField(widget)
-            if label is not None:
-                label.setVisible(movie)
-        for widget in (*self._edits, self.ed_proposal):
-            label = layout.labelForField(widget)
-            if label is not None:
-                label.setVisible(visible)
+            show(widget, movie)
+        self.episodes.setVisible(season)
 
     def show_selection(self, selection: FolderSelection | None) -> None:
         self._token += 1
@@ -260,8 +287,8 @@ class DetailPanel(QWidget):
         if not details.can_propose:
             self._set_editable(False)
             text = {
-                FolderType.GROUP: "geen film: genre-, collectie- of hoofdmap (kies een film eronder)",
-                FolderType.SEASON: "seizoensmap: seizoenen en afleveringen volgen in een volgende stap",
+                FolderType.GROUP: ("extra's of overige map" if details.library == "series"
+                                   else "geen film: genre-, collectie- of hoofdmap (kies een film eronder)"),
             }.get(details.type, "")
             _colored(self.lbl_status, text, None, bold=False)
             return
@@ -275,10 +302,15 @@ class DetailPanel(QWidget):
             self.lbl_media.setText("—")
         if details.complete:
             _colored(self.lbl_current, details.name, GREEN)
-            _colored(self.lbl_status, "✔ compleet (titel, jaartal, IMDb-ID en mediabestand)", GREEN)
+            what = "serie, seizoen, jaartal en ID's" if details.type is FolderType.SEASON else "titel, jaartal, IMDb-ID en mediabestand"
+            _colored(self.lbl_status, f"✔ compleet ({what})", GREEN)
         else:
             _colored(self.lbl_current, details.name, RED)
             _colored(self.lbl_status, "⚠ incompleet: " + ", ".join(details.problems), RED)
+        if details.type is FolderType.SEASON:
+            self._fill_episodes(None)
+            self._refresh_buttons(busy=False)
+            return
         parsed = parse_folder_name(details.name)
         self.ed_title.setText(parsed.title)
         self.ed_year.setText("" if parsed.year is None else str(parsed.year))
@@ -320,15 +352,29 @@ class DetailPanel(QWidget):
             return None
         return rename_plan(self.details, *fields)
 
+    def pending_ops(self) -> tuple[list[RenameOp], list[str]] | None:
+        """De stappen die *Hernoemen* zou tonen (films, series en seizoenen op dezelfde manier)."""
+        if self.details is None:
+            return None
+        if self._is_season():
+            if self.season_proposal is None or not self.season_proposal.folder_name:
+                return None
+            return season_rename_ops(self.details, self.season_proposal)
+        plan = self.current_plan()
+        if plan is None:
+            return None
+        return rename_ops(self.details, plan), list(plan.notes)
+
     def _refresh_buttons(self, busy: bool) -> None:
         details = self.details
         can = details is not None and details.can_propose and self.services is not None
         self.btn_lookup.setEnabled(can and not busy)
         self.btn_lookup.setText("Voorstel ophalen…" if busy else "Voorstel ophalen")
-        highlight_lookup = can and not busy and not details.complete and self.proposal is None
+        no_proposal = self.proposal is None and self.season_proposal is None
+        highlight_lookup = can and not busy and not details.complete and no_proposal
         self.btn_lookup.setStyleSheet(GREEN_BUTTON if highlight_lookup else "")
-        plan = self.current_plan() if can else None
-        rename_ready = plan is not None and plan.has_changes and not busy
+        pending = self.pending_ops() if can else None
+        rename_ready = pending is not None and any(op.changes for op in pending[0]) and not busy
         self.btn_rename.setEnabled(rename_ready)
         self.btn_rename.setStyleSheet(GREEN_BUTTON if rename_ready else "")
 
@@ -337,6 +383,19 @@ class DetailPanel(QWidget):
             return
         token = self._token
         details = self.details
+        if details.type is FolderType.SEASON:
+            if self.services.lookup_season is None:
+                return
+            lookup_season = self.services.lookup_season
+            self.lbl_remark.setText("serie, seizoen en afleveringen opzoeken…")
+            self.lbl_remark.setStyleSheet("")
+            self._refresh_buttons(busy=True)
+            run_in_background(
+                lambda: lookup_season(details),
+                lambda proposal: self._on_season(token, proposal),
+                lambda exc: self._on_lookup_error(token, exc),
+            )
+            return
         lookup = self.services.lookup
         self.lbl_remark.setText("zoeken bij de providers…")
         self.lbl_remark.setStyleSheet("")
@@ -412,23 +471,82 @@ class DetailPanel(QWidget):
         self.lbl_remark.setText(f"{proposal.status.value}" + (f": {proposal.remark}" if proposal.remark else ""))
         self.lbl_remark.setStyleSheet(f"color: {color};" if color else "")
 
+    # --- seizoen ------------------------------------------------------------------------------
+
+    def _fill_episodes(self, proposal: SeasonProposal | None) -> None:
+        details = self.details
+        if proposal is None:
+            rows = [(v, "", "") for v in details.video_files]
+        else:
+            rows = [(ep.video, ep.new or "", ep.remark if ep.new is None or ep.status is not ScanStatus.OK else "")
+                    for ep in proposal.episodes]
+        self.episodes.setRowCount(len(rows))
+        for row, (old, new, remark) in enumerate(rows):
+            current = QTableWidgetItem(old)
+            if proposal is not None:
+                ok = new == old
+                current.setForeground(QColor(GREEN if ok else RED))
+            current.setToolTip(old)
+            self.episodes.setItem(row, 0, current)
+            proposed = QTableWidgetItem(new if new != old else "(blijft gelijk)")
+            proposed.setToolTip(new)
+            self.episodes.setItem(row, 1, proposed)
+            note = QTableWidgetItem(remark)
+            note.setToolTip(remark)
+            self.episodes.setItem(row, 2, note)
+
+    def _on_season(self, token: int, proposal: SeasonProposal) -> None:
+        if token != self._token:
+            return
+        details = self.details
+        if not proposal.folder_name:
+            _colored(self.lbl_remark, f"{proposal.status.value}: {proposal.remark}", RED, bold=False)
+            self._refresh_buttons(busy=False)
+            return
+        self.season_proposal = proposal
+        self.ed_proposal.setText(proposal.folder_name)
+        self._fill_episodes(proposal)
+        ops, _notes = season_rename_ops(details, proposal)
+        all_named = all(ep.new is not None for ep in proposal.episodes)
+        if not any(op.changes for op in ops) and all_named and details.complete:
+            _colored(self.lbl_current, details.name, GREEN)
+            _colored(self.lbl_status, "✔ compleet en juist (map en afleveringen)", GREEN)
+        else:
+            _colored(self.lbl_current, details.name, RED)
+            wrong = sum(1 for ep in proposal.episodes if ep.new != ep.video)
+            parts = list(details.problems) if not details.complete else []
+            if proposal.folder_name != details.name and details.complete:
+                parts.append("mapnaam wijkt af van het voorstel")
+            if wrong:
+                parts.append(f"{wrong} {'afleveringsnaam' if wrong == 1 else 'afleveringsnamen'} niet juist")
+            _colored(self.lbl_status, "⚠ " + ", ".join(parts or ["niet volledig"]), RED)
+        info = f"Serie: {proposal.series_title} ({proposal.series_year or '?'})"
+        if proposal.series_imdb:
+            info += f" {proposal.series_imdb}"
+        if proposal.tvdb_season:
+            info += f"; TVDB-seizoen {proposal.tvdb_season}"
+        extra = "; ".join(n for n in (proposal.remark, *proposal.notes) if n)
+        color = None if proposal.status is ScanStatus.OK else ORANGE
+        _colored(self.lbl_remark, info + (f"\n{extra}" if extra else ""), color, bold=False)
+        self._refresh_buttons(busy=False)
+
     # --- hernoemen ---------------------------------------------------------------------------
 
     def show_rename_preview(self) -> None:
-        plan = self.current_plan()
-        if plan is None or self.services is None or self.details is None:
+        pending = self.pending_ops()
+        if pending is None or self.services is None or self.details is None:
             return
         details = self.details
-        ops = rename_ops(details, plan)
+        ops, notes = pending
         can_execute = details.type in EXECUTABLE_TYPES and self.services.prepare is not None and self.services.apply is not None
         token = self._token
         if self.services.prepare is None:
-            self._confirm(token, details, plan.notes, ops, [], False)
+            self._confirm(token, details, notes, ops, [], False)
             return
         prepare = self.services.prepare
         run_in_background(
             lambda: prepare(ops),
-            lambda res: self._confirm(token, details, plan.notes, res[0], res[1], can_execute),
+            lambda res: self._confirm(token, details, notes, res[0], res[1], can_execute),
             lambda exc: self._on_lookup_error(token, exc),
         )
 
