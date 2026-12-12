@@ -5,6 +5,10 @@ Films en 3D (map én videobestand)::
     Ballerina (2025) [imdbid-tt7181546]
     Ballerina (2025) [imdbid-tt7181546].mkv
 
+Bij 3D krijgt alleen het videobestand "3D" achter de titel (besluit 12-12-2026)::
+
+    Avatar 3D (2009) [imdbid-tt0499549].mkv
+
 Series (hoofdmap), zelfde haken::
 
     Bones (2005) [imdbid-tt0460627]
@@ -41,9 +45,30 @@ def movie_folder_name(title: str, year: int | None, imdb: str | None) -> str:
     return f"{base} [imdbid-{imdb}]" if imdb else base
 
 
-def movie_file_name(title: str, year: int | None, imdb: str | None, ext: str) -> str:
+def movie_file_name(title: str, year: int | None, imdb: str | None, ext: str, three_d: bool = False) -> str:
     ext = ext if not ext or ext.startswith(".") else "." + ext
-    return movie_folder_name(title, year, imdb) + ext.lower()
+    return movie_folder_name(three_d_title(title) if three_d else title, year, imdb) + ext.lower()
+
+
+_3D_END = re.compile(r"(?:^|[\s._-])3D$", re.IGNORECASE)
+_YEAR_PART = re.compile(r"^(?P<title>.*?)(?P<rest> \((?:18|19|20)\d{2}\).*)$")
+
+
+def three_d_title(title: str) -> str:
+    """'Avatar' -> 'Avatar 3D'; een titel die al op 3D eindigt blijft zo."""
+    text = (title or "").rstrip()
+    return text if _3D_END.search(text) else f"{text} 3D"
+
+
+def video_stem_for_folder(folder_name: str, three_d: bool = False) -> str:
+    """Hoe het videobestand (zonder extensie) bij deze mapnaam hoort te heten.
+    Films: gelijk aan de map. 3D: '3D' achter de titel, vóór het jaartal."""
+    if not three_d:
+        return folder_name
+    match = _YEAR_PART.match(folder_name)
+    if not match:
+        return three_d_title(folder_name)
+    return three_d_title(match["title"]) + match["rest"]
 
 
 def series_folder_name(title: str, year: int | None, imdb: str | None) -> str:

@@ -7,6 +7,7 @@ komt in een latere stap.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -39,9 +40,12 @@ from media_tools.domain.target_names import (
     name_problems,
     season_name_problems,
     series_folder_name,
+    video_stem_for_folder,
 )
 
 DISC_FOLDERS = {"bdmv", "video_ts"}
+_SIMPLE_SUFFIX = re.compile(r"^(?:[-_.](?!(?:18|19|20)\d{2}(?:$|[-_.]))[a-z0-9]+)+$", re.IGNORECASE)
+IGNORED_FILES = {"desktop.ini", "thumbs.db"}  # systeembestanden van Windows: nooit hernoemen
 RELATED_LIMIT = 8  # zoals de CLI: van vervolgdelen/ondertitels alleen de bekendste
 
 
@@ -62,6 +66,7 @@ class FolderDetails:
     subtitle_files: tuple[str, ...] = ()  # namen van ondertitelbestanden direct in de map
     problems: tuple[str, ...] = ()  # wat er aan de mapnaam ontbreekt; leeg = volledig
     season_number: int | None = None  # seizoensmap: nummer uit de mapnaam (0 = specials)
+    other_files: tuple[str, ...] = ()  # overige bestanden (bijv. .nfo, -poster.jpg) direct in de map
 
     @property
     def can_propose(self) -> bool:
@@ -113,13 +118,16 @@ def inspect_folder(
     disc = any(e.is_dir and e.name.casefold() in DISC_FOLDERS for e in entries)
     if not videos and not disc:
         return FolderDetails(library, name, path, FolderType.GROUP)
-    problems = name_problems(name) + media_problems(name, videos)
-    return FolderDetails(library, name, path, FolderType.MOVIE, videos, subtitles, tuple(problems))
+    known = set(videos) | set(subtitles)
+    others = tuple(sorted((e.name for e in entries if not e.is_dir and e.name not in known
+                           and not e.name.startswith(".") and e.name.casefold() not in IGNORED_FILES), key=str.casefold))
+    problems = name_problems(name) + media_problems(name, videos, three_d=library == "3d")
+    return FolderDetails(library, name, path, FolderType.MOVIE, videos, subtitles, tuple(problems), other_files=others)
 
 
-def media_problems(folder_name: str, videos: tuple[str, ...]) -> list[str]:
-    """Het videobestand hoort net zo te heten als de map (plus extensie)."""
-    if len(videos) == 1 and os.path.splitext(videos[0])[0] != folder_name:
+def media_problems(folder_name: str, videos: tuple[str, ...], three_d: bool = False) -> list[str]:
+    """Het videobestand hoort net zo te heten als de map (plus extensie); bij 3D met '3D' achter de titel."""
+    if len(videos) == 1 and os.path.splitext(videos[0])[0] != video_stem_for_folder(folder_name, three_d):
         return ["mediabestand heet anders dan de map"]
     if len(videos) > 1:
         return [f"{len(videos)} videobestanden in de map"]
@@ -220,6 +228,22 @@ def subtitle_suffix(subtitle: str, video_stem: str) -> str | None:
     return rest + ext.lower()
 
 
+def companion_suffix(name: str, stem: str) -> str | None:
+    """Wat er na ``stem`` komt: 'Film-poster.JPG' bij 'Film' -> '-poster.jpg', 'Film.nfo' -> '.nfo'.
+    ``None`` als de naam niet met ``stem`` begint of er daarna meer dan een eenvoudig achtervoegsel
+    volgt (geen spaties, haakjes of jaartal: dan hoort het bestand waarschijnlijk niet bij de video)."""
+    if not stem or not name.casefold().startswith(stem.casefold()):
+        return None
+    rest = name[len(stem):]
+    dot = rest.rfind(".")
+    if dot < 0:
+        return None
+    base, ext = rest[:dot], rest[dot:]
+    if len(ext) < 2 or base and not _SIMPLE_SUFFIX.match(base):
+        return None
+    return base + ext.lower()
+
+
 def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str | None) -> RenamePlan:
     """Wat er zou worden hernoemd: de map en, bij films/3D, het videobestand. Voert niets uit."""
     steps = [RenameStep("map", details.name, proposed_name(details, title, year, imdb))]
@@ -228,7 +252,7 @@ def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str 
         if len(details.video_files) == 1:
             video = details.video_files[0]
             ext = os.path.splitext(video)[1]
-            new_video = movie_file_name(title, year, imdb, ext)
+            new_video = movie_file_name(title, year, imdb, ext, three_d=details.library == "3d")
             steps.append(RenameStep("bestand", video, new_video))
             new_stem = os.path.splitext(new_video)[0]
             video_stem = os.path.splitext(video)[0]
@@ -238,6 +262,14 @@ def rename_plan(details: FolderDetails, title: str, year: int | None, imdb: str 
                     notes.append(f"ondertitel '{sub}' hoort niet bij het videobestand: blijft ongewijzigd")
                     continue
                 steps.append(RenameStep("ondertitel", sub, new_stem + suffix))
+            for other in details.other_files:
+                # bijbestanden van de mediaplayer: 'Film.nfo', 'Film-poster.jpg' (ook als ze de mapnaam volgen)
+                stems = sorted({video_stem, details.name}, key=len, reverse=True)
+                suffix = next((x for x in (companion_suffix(other, st) for st in stems) if x is not None), None)
+                if suffix is None:
+                    notes.append(f"'{other}' hoort niet bij het videobestand: blijft ongewijzigd")
+                    continue
+                steps.append(RenameStep("bijbestand", other, new_stem + suffix))
         elif len(details.video_files) > 1:
             notes.append(f"{len(details.video_files)} videobestanden in de map: die worden niet automatisch hernoemd")
         else:
