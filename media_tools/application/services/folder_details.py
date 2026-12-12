@@ -27,13 +27,17 @@ from media_tools.domain.folder_names import (
     DEFAULT_VIDEO_EXTS,
     FolderRole,
     ScannedFolder,
+    is_extras_folder,
     parse_folder_name,
+    season_number_from_folder,
 )
 from media_tools.domain.models import CancelToken, Candidate, MediaKind
 from media_tools.domain.target_names import (
+    episode_name_complete,
     movie_file_name,
     movie_folder_name,
     name_problems,
+    season_name_problems,
     series_folder_name,
 )
 
@@ -57,10 +61,11 @@ class FolderDetails:
     video_files: tuple[str, ...] = ()  # namen van videobestanden direct in de map
     subtitle_files: tuple[str, ...] = ()  # namen van ondertitelbestanden direct in de map
     problems: tuple[str, ...] = ()  # wat er aan de mapnaam ontbreekt; leeg = volledig
+    season_number: int | None = None  # seizoensmap: nummer uit de mapnaam (0 = specials)
 
     @property
     def can_propose(self) -> bool:
-        return self.type in (FolderType.MOVIE, FolderType.SERIES)
+        return self.type in (FolderType.MOVIE, FolderType.SERIES, FolderType.SEASON)
 
     @property
     def media_kind(self) -> MediaKind:
@@ -87,15 +92,24 @@ def inspect_folder(
     """Bepaal wat de map is. Leest alleen de namen direct in de map (kan OSError geven)."""
     if depth == 0:
         return FolderDetails(library, name, path, FolderType.GROUP)
-    if library == "series":
-        if depth == 1:
-            return FolderDetails(library, name, path, FolderType.SERIES, problems=tuple(name_problems(name)))
-        return FolderDetails(library, name, path, FolderType.SEASON)
+    if library == "series" and depth == 1:
+        return FolderDetails(library, name, path, FolderType.SERIES, problems=tuple(name_problems(name)))
+    if library == "series" and (depth > 2 or is_extras_folder(name)):
+        return FolderDetails(library, name, path, FolderType.GROUP)
     exts = {e.casefold() for e in video_exts}
     entries = list(listdir(path))
     videos = tuple(sorted((e.name for e in entries if not e.is_dir and os.path.splitext(e.name)[1].casefold() in exts), key=str.casefold))
     subs_exts = {e.casefold() for e in subtitle_exts}
     subtitles = tuple(sorted((e.name for e in entries if not e.is_dir and os.path.splitext(e.name)[1].casefold() in subs_exts), key=str.casefold))
+    if library == "series":
+        number = season_number_from_folder(name)
+        problems = season_name_problems(name)
+        if number is None:
+            problems = ["geen seizoennummer in de mapnaam", *problems]
+        incomplete = sum(1 for v in videos if not episode_name_complete(v))
+        if incomplete:
+            problems.append(f"{incomplete} {'afleveringsnaam' if incomplete == 1 else 'afleveringsnamen'} niet volledig")
+        return FolderDetails(library, name, path, FolderType.SEASON, videos, subtitles, tuple(problems), number)
     disc = any(e.is_dir and e.name.casefold() in DISC_FOLDERS for e in entries)
     if not videos and not disc:
         return FolderDetails(library, name, path, FolderType.GROUP)

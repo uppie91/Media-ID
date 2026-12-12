@@ -78,8 +78,14 @@ class IdentificationProvider:
                     cache_settings = load_app_config(self._config_path).cache
                 except ConfigError:
                     cache_settings = None
-                self._service = IdentificationService(build_query_service(credentials, cache=make_cache(cache_settings)))
+                self._queries = build_query_service(credentials, cache=make_cache(cache_settings))
+                self._service = IdentificationService(self._queries)
             return self._service
+
+    def queries(self):
+        """De MetadataQueryService achter ``get()`` (zelfde cache)."""
+        self.get()
+        return self._queries
 
 
 def media_exts(config_path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -105,6 +111,7 @@ def make_renamer(log_path: Path | None = None):
 
 def make_detail_services(provider: IdentificationProvider, config_path: Path, listdir=list_entries, renamer=None):
     from media_tools.application.services import folder_details as fd
+    from media_tools.application.services.series_details import lookup_season
     from media_tools.ui.detail_panel import DetailServices
 
     return DetailServices(
@@ -112,6 +119,7 @@ def make_detail_services(provider: IdentificationProvider, config_path: Path, li
         lookup=lambda details: fd.lookup(provider.get(), details),
         choices=lambda proposal: fd.choice_list(provider.get(), proposal.identification),
         confirm=lambda proposal, candidate: fd.confirm(provider.get(), proposal.identification, candidate),
+        lookup_season=lambda details: lookup_season(provider.queries(), details),
         prepare=renamer.prepare if renamer else None,
         apply=renamer.apply if renamer else None,
     )

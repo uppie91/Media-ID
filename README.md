@@ -49,6 +49,12 @@ bestanden en als laatste de map. Mislukt een stap, dan worden de gedane stappen 
 komt in `rename-log.jsonl` in de app-map; *Bestand > Laatste hernoeming terugdraaien…* zet de laatste
 actie terug. Series tonen voorlopig alleen een voorbeeld.
 
+Klik je een **seizoensmap** aan, dan zie je de mapnaam en alle afleveringen. *Voorstel ophalen*
+zoekt de serie (bovenliggende map), het seizoen en de afleveringen op en stelt voor:
+`Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-…]` voor de map en
+`Bones - S01E01 - Pilot - (2005) - [imdbid-tt…] - [tvdbep-…].mkv` per aflevering (ondertitels gaan mee).
+*Hernoemen* toont het voorbeeld; uitvoeren voor series staat nog uit.
+
 ## Metadata opvragen vanaf de commandline
 
 ```bash

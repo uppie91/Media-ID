@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from itertools import pairwise
 
 WINDOWS_FORBIDDEN = set('<>:"/\\|?*')
 
@@ -62,3 +63,82 @@ def name_problems(name: str) -> list[str]:
     if not problems:
         problems.append("opmaak wijkt af (verwacht 'Titel (Jaar) [imdbid-tt…]')")
     return problems
+
+
+# --- seizoenen en afleveringen -------------------------------------------------------------
+#
+#     Bones Season 01 (2005) [imdbid-tt0460627] [tvdbs-12345]
+#     Bones - S01E01 - Pilot - (2005) - [imdbid-tt0756254] - [tvdbep-305813].mkv
+#
+# Zelfde opbouw als in de oude app, maar met rechte haken (besluit 12-12-2026).
+
+_SEASON_COMPLETE = re.compile(
+    r"^\S.*? Season (?P<n>\d{2,3}) \((?:18|19|20)\d{2}\) \[imdbid-tt\d{7,}\] \[tvdbs-\d+\]$")
+
+
+def season_folder_name(series_title: str, number: int, year: int | None, imdb: str | None, tvdb_season: int | None) -> str:
+    name = f"{safe_title(series_title)} Season {number:02d}"
+    if year:
+        name += f" ({year})"
+    if imdb:
+        name += f" [imdbid-{imdb}]"
+    if tvdb_season:
+        name += f" [tvdbs-{tvdb_season}]"
+    return name
+
+
+def season_name_problems(name: str) -> list[str]:
+    if _SEASON_COMPLETE.match(name):
+        return []
+    problems = []
+    if not re.search(r"season \d{2}", name, re.IGNORECASE):
+        problems.append("geen 'Season NN'")
+    if not re.search(r"\((?:18|19|20)\d{2}\)", name):
+        problems.append("geen jaartal")
+    if not re.search(r"tt\d{7,}", name, re.IGNORECASE):
+        problems.append("geen IMDb-ID")
+    if not re.search(r"tvdbs-\d+", name, re.IGNORECASE):
+        problems.append("geen TVDB-seizoen-ID")
+    if not problems:
+        problems.append("opmaak wijkt af (verwacht 'Serie Season NN (Jaar) [imdbid-tt…] [tvdbs-…]')")
+    return problems
+
+
+def episode_span(season: int, episodes: tuple[int, ...] | list[int]) -> str:
+    nums = sorted(episodes)
+    if not nums:
+        return f"S{season:02d}E00"
+    if len(nums) == 1:
+        return f"S{season:02d}E{nums[0]:02d}"
+    if all(b - a == 1 for a, b in pairwise(nums)):
+        return f"S{season:02d}E{nums[0]:02d}-E{nums[-1]:02d}"
+    return f"S{season:02d}" + "".join(f"E{n:02d}" for n in nums)  # geen bereik: S01E01E03
+
+
+def episode_file_name(
+    series_title: str, season: int, episodes: tuple[int, ...] | list[int], title: str | None, year: int | None,
+    imdb: str | None, tvdb_episode: int | None, ext: str, part: int | None = None, cut: str | None = None,
+) -> str:
+    name = f"{safe_title(series_title)} - {episode_span(season, episodes)}"
+    if title:
+        name += f" - {safe_title(title)}"
+    if year:
+        name += f" - ({year})"
+    if imdb:
+        name += f" - [imdbid-{imdb}]"
+    if tvdb_episode:
+        name += f" - [tvdbep-{tvdb_episode}]"
+    if part:
+        name += f" - pt{part:02d}"
+    if cut:
+        name += f" - {safe_title(cut)}"
+    ext = ext if not ext or ext.startswith(".") else "." + ext
+    return name + ext.lower()
+
+
+_EPISODE_COMPLETE = re.compile(r"^\S.*? - S\d{2}E\d{2}(?:-?E\d{2})*(?: - .+?)? - \((?:18|19|20)\d{2}\) - \[imdbid-tt\d{7,}\] - \[tvdbep-\d+\]")
+
+
+def episode_name_complete(file_name: str) -> bool:
+    """Heeft een afleveringsbestand de volledige opbouw (zonder te controleren of de gegevens kloppen)?"""
+    return bool(_EPISODE_COMPLETE.match(file_name))

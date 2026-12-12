@@ -79,7 +79,14 @@ def test_inspect_genre_serie_en_seizoen(tmp_path: Path) -> None:
     oud = inspect_folder("series", "Bones (2005) {imdb-tt0460627}", "x", 1, list_entries)
     assert oud.problems[0].startswith("opmaak wijkt af")
     assert parse_folder_name("Bones (2005) {imdb-tt0460627}").ids.imdb == "tt0460627"
-    assert inspect_folder("series", "Season 01", "x", 2, list_entries).type is FolderType.SEASON
+    season_dir = tmp_path / "Bones (2005)" / "Season 01"
+    season_dir.mkdir(parents=True)
+    (season_dir / "bones.s01e01.mkv").write_bytes(b"")
+    season = inspect_folder("series", "Season 01", str(season_dir), 2, list_entries)
+    assert season.type is FolderType.SEASON and season.season_number == 1
+    assert "1 afleveringsnaam niet volledig" in season.problems
+    (tmp_path / "Bones (2005)" / "Extras").mkdir()
+    assert inspect_folder("series", "Extras", str(tmp_path / "Bones (2005)" / "Extras"), 2, list_entries).type is FolderType.GROUP
 
 
 def test_hernoemplan_map_en_videobestand(tmp_path: Path) -> None:
