@@ -7,9 +7,12 @@
   (TVMaze en OMDb zijn meestal Engelstalig en dienen alleen als terugval).
 - Per aflevering de ID's van elke provider: TVDB-, TMDb- en TVMaze-afleverings-ID en het
   IMDb-ID van de aflevering (via OMDb of een andere provider die het meegeeft).
-- Afwijkingen (aflevering ontbreekt bij een provider, uitzenddatum meer dan een dag anders)
-  worden gemeld, niet weggepoetst. Verschillende titels worden niet gemeld: die verschillen
-  vaak alleen door de taal.
+- Per aflevering worden de velden samengevoegd volgens de prioriteitsmatrix
+  (``domain/priorities.py``) tot een ``EpisodeMeta``; afwijkingen staan als ``ConflictRecord``
+  in ``meta.conflicts`` en als regel in ``issues``.
+- Afwijkingen (aflevering ontbreekt bij een provider, uitzenddatum meer dan een dag anders,
+  ander IMDb-ID) worden gemeld, niet weggepoetst. Titels worden alleen tussen TVDB en TMDb
+  vergeleken (beide in de originele taal); TVMaze en OMDb verschillen vaak alleen door de taal.
 """
 
 from __future__ import annotations
@@ -18,9 +21,25 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from media_tools.application.services.metadata_query_service import MetadataQueryService
-from media_tools.application.services.season_service import NO_SPECIALS, SPECIALS, SeasonIdentification
-from media_tools.application.services.specials import SpecialVerdict, assign, classify, load_overrides
-from media_tools.domain.models import CancelToken, EpisodeRecord, LookupResult, LookupStatus, ProviderName
+from media_tools.application.services.season_service import (
+    NO_SPECIALS,
+    SPECIALS,
+    SeasonIdentification,
+)
+from media_tools.application.services.specials import (
+    SpecialVerdict,
+    assign,
+    classify,
+    load_overrides,
+)
+from media_tools.domain.merge import EpisodeMeta, merge_episode
+from media_tools.domain.models import (
+    CancelToken,
+    EpisodeRecord,
+    LookupResult,
+    LookupStatus,
+    ProviderName,
+)
 
 TITLE_ORDER = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE, ProviderName.OMDB)
 YEAR_ORDER = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE)
@@ -36,6 +55,7 @@ class EpisodeLine:
     by_provider: dict[ProviderName, EpisodeRecord | None]
     issues: tuple[str, ...] = ()
     note: str | None = None  # bij seizoen 0: waarom wel/geen echte special
+    meta: EpisodeMeta | None = None  # samengevoegde velden met bron per veld en conflicten
 
 
 @dataclass(frozen=True)
@@ -58,31 +78,33 @@ def _days_apart(a: str, b: str) -> int | None:
         return None
 
 
-def _line(number: int, per: dict[ProviderName, EpisodeRecord | None], expected: list[ProviderName]) -> EpisodeLine:
-    present = {p: e for p, e in per.items() if e is not None}
-    title, source = None, None
-    for p in TITLE_ORDER:
-        e = present.get(p)
-        if e is not None and e.title:
-            title, source = e.title, p
-            break
-    aired = next((present[p].aired for p in TITLE_ORDER if p in present and present[p].aired), None)
+def _ids_of(meta: EpisodeMeta) -> dict[str, int | str]:
     ids: dict[str, int | str] = {}
     for p in (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE):
-        e = present.get(p)
-        if e is not None and e.provider_episode_id is not None:
-            ids[p.value] = e.provider_episode_id
-    imdb = next((present[p].imdb for p in (ProviderName.OMDB, *TITLE_ORDER) if p in present and present[p].imdb), None)
-    if imdb:
-        ids["imdb"] = imdb
+        if p in meta.episode_ids:
+            ids[p.value] = meta.episode_ids[p]
+    if meta.imdb:
+        ids["imdb"] = meta.imdb
+    return ids
+
+
+def _line(season: int, number: int, per: dict[ProviderName, EpisodeRecord | None], expected: list[ProviderName]) -> EpisodeLine:
+    meta = merge_episode(season, number, per)
     issues = []
     missing = [p.value for p in expected if per.get(p) is None]
     if missing:
         issues.append("ontbreekt bij " + ", ".join(missing))
-    dates = [e.aired for e in present.values() if e.aired]
-    if any((_days_apart(dates[0], d) or 0) > 1 for d in dates[1:]):
-        issues.append("uitzenddatum verschilt: " + ", ".join(f"{p.value} {e.aired}" for p, e in present.items() if e.aired))
-    return EpisodeLine(number, title, source, aired, ids, per, tuple(issues))
+    issues.extend(_conflict_issue(c) for c in meta.conflicts)
+    return EpisodeLine(number, meta.title, meta.sources.get("title"), meta.aired, _ids_of(meta), per, tuple(issues), meta=meta)
+
+
+_FIELD_LABEL = {"title": "titel", "aired": "uitzenddatum", "runtime_minutes": "looptijd", "imdb": "imdb-id"}
+
+
+def _conflict_issue(conflict) -> str:
+    label = _FIELD_LABEL.get(conflict.field, conflict.field)
+    values = ", ".join(f"{p.value} {v}" for p, v in conflict.values.items())
+    return f"{label} verschilt: {values}" + (" (klein)" if conflict.severity.value == "klein" else "")
 
 
 class EpisodeService:
@@ -107,7 +129,7 @@ class EpisodeService:
         usable = {p: {e.number: e for e in r.value} for p, r in results.items() if r.ok}
         expected = [p for p in usable if not (number == SPECIALS and p in NO_SPECIALS)]
         numbers = sorted({n for eps in usable.values() for n in eps})
-        lines = tuple(_line(n, {p: eps.get(n) for p, eps in usable.items()}, expected) for n in numbers)
+        lines = tuple(_line(number, n, {p: eps.get(n) for p, eps in usable.items()}, expected) for n in numbers)
 
         year = next((season.records[p].year for p in YEAR_ORDER if p in season.records and season.records[p].year), None)
         if year is None:
@@ -132,16 +154,11 @@ class EpisodeService:
 
 def _special_line(v) -> EpisodeLine:
     e, tm, mz = v.episode, v.tmdb, v.tvmaze
-    ids: dict[str, int | str] = {}
-    if e.provider_episode_id is not None:
-        ids["tvdb"] = e.provider_episode_id
-    if tm is not None and tm.provider_episode_id is not None:
-        ids["tmdb"] = tm.provider_episode_id
-    if mz is not None and mz.provider_episode_id is not None:
-        ids["tvmaze"] = mz.provider_episode_id
-    title, source = (e.title, ProviderName.TVDB) if e.title else ((tm.title, ProviderName.TMDB) if tm and tm.title else (None, None))
-    return EpisodeLine(e.number, title, source, e.aired, ids, {ProviderName.TVDB: e, ProviderName.TMDB: tm, ProviderName.TVMAZE: mz},
-                       (), v.reason)
+    per = {ProviderName.TVDB: e, ProviderName.TMDB: tm, ProviderName.TVMAZE: mz}
+    # TVDB is de basis voor specials: nummering, datum en ID's van TVDB
+    meta = merge_episode(0, e.number, per)
+    issues = tuple(_conflict_issue(c) for c in meta.conflicts if c.field != "aired")
+    return EpisodeLine(e.number, meta.title, meta.sources.get("title"), e.aired, _ids_of(meta), per, issues, v.reason, meta)
 
 
 def _specials_method(self, season: SeasonIdentification, raw, cancel) -> SeasonEpisodes:

@@ -38,27 +38,47 @@ from dataclasses import asdict, is_dataclass
 from enum import Enum
 from typing import Any, TextIO
 
-from media_tools.application.services.comparison import compare_episodes, compare_seasons
-from media_tools.application.services.episode_service import EpisodeService, SeasonEpisodes
-from media_tools.application.services.identification_service import IdentificationService, matches_title
+from media_tools.application.services.comparison import (
+    compare_episodes,
+    compare_seasons,
+)
+from media_tools.application.services.episode_service import (
+    EpisodeService,
+    SeasonEpisodes,
+)
+from media_tools.application.services.identification_service import (
+    IdentificationService,
+    matches_title,
+    merged_meta,
+)
 from media_tools.application.services.metadata_query_service import MetadataQueryService
-from media_tools.application.services.season_service import NO_SPECIALS, SeasonIdentification, SeasonOverview, SeasonService
+from media_tools.application.services.season_service import (
+    NO_SPECIALS,
+    SeasonIdentification,
+    SeasonOverview,
+    SeasonService,
+)
 from media_tools.domain.models import (
     Candidate,
     EpisodeRecord,
     LookupResult,
     LookupStatus,
-    MovieRecord,
-    SeasonRecord,
-    SeriesRecord,
     MediaKind,
+    MovieRecord,
     ProviderIds,
     ProviderName,
     SeasonOrder,
+    SeasonRecord,
+    SeriesRecord,
     normalize_imdb_id,
 )
 from media_tools.domain.titles import format_title_year
-from media_tools.infrastructure.config.app_config import ConfigError, default_config_path, load_app_config, write_config_template
+from media_tools.infrastructure.config.app_config import (
+    ConfigError,
+    default_config_path,
+    load_app_config,
+    write_config_template,
+)
 from media_tools.infrastructure.config.credentials import (
     CredentialsError,
     default_secrets_path,
@@ -210,6 +230,51 @@ def _ids_from_args(args: argparse.Namespace) -> ProviderIds | None:
     return None if ids.is_empty() else ids
 
 
+_META_LABELS = {
+    "title": "titel", "original_title": "orig. titel", "year": "jaar", "overview": "overview", "runtime_minutes": "looptijd",
+    "genres": "genres", "rating": "rating", "votes": "stemmen", "season_count": "seizoenen", "name": "naam",
+    "episode_count": "afleveringen", "imdb": "imdb-id", "tmdb": "tmdb-id", "tvdb": "tvdb-id", "tvmaze": "tvmaze-id",
+}
+_SEVERITY_MARK = {"klein": "~", "conflict": "!", "ernstig": "!!"}
+
+
+def _meta_value(name: str, value: Any) -> str:
+    if isinstance(value, tuple):
+        return ", ".join(str(v) for v in value)
+    text = str(value)
+    if name == "runtime_minutes":
+        text += " min"
+    return text if len(text) <= 70 else text[:67] + "..."
+
+
+def _print_meta(meta: Any, out: TextIO) -> None:
+    """Samengevoegde velden met bron, daaronder de conflicten."""
+    if meta is None:
+        return
+    print("Samengevoegd:", file=out)
+    for name, label in _META_LABELS.items():
+        if name in ("imdb", "tmdb", "tvdb", "tvmaze") and hasattr(meta, "ids"):
+            value = getattr(meta.ids, name)
+        elif hasattr(meta, name):
+            value = getattr(meta, name)
+        else:
+            continue
+        if value is None or value == ():
+            continue
+        source = meta.sources.get(name)
+        print(f"  {label:13} {_meta_value(name, value)}" + (f"  [{source.value}]" if source else ""), file=out)
+    if meta.missing_fields:
+        print(f"  ontbreekt:    {', '.join(_META_LABELS.get(f, f) for f in meta.missing_fields)}", file=out)
+    if meta.conflicts:
+        print("Conflicten:", file=out)
+        for c in meta.conflicts:
+            values = ", ".join(f"{p.value} {_meta_value(c.field, v)}" + (" (gekozen)" if p is c.source else "") for p, v in c.values.items())
+            print(f"  {_SEVERITY_MARK.get(c.severity.value, '!'):2} {_META_LABELS.get(c.field, c.field)}: {values}  [{c.severity.value}]", file=out)
+    else:
+        print("Conflicten:   geen", file=out)
+    print(file=out)
+
+
 def _print_comparison(results: Mapping[ProviderName, LookupResult], out: TextIO) -> None:
     for name, result in results.items():
         if not result.ok:
@@ -300,11 +365,13 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
     ident = IdentificationService(service)
     if ids is not None:
         final_ids, details = ident.resolve(kind, ids)
+        meta = merged_meta(kind, final_ids, details)
         if args.json:
-            json.dump(_plain({"ids": final_ids, "details": details}), out, indent=2, ensure_ascii=False)
+            json.dump(_plain({"ids": final_ids, "meta": meta, "details": details}), out, indent=2, ensure_ascii=False)
             out.write("\n")
         else:
             print(f"ID's: {_ids_text(final_ids) or '-'}\n", file=out)
+            _print_meta(meta, out)
             _print_results(details, out, args.max)
         return 0 if any(r.ok for r in details.values()) else 1
 
@@ -330,6 +397,7 @@ def _identify(args: argparse.Namespace, kind: MediaKind, ids: ProviderIds | None
         for option in result.options:
             print(f"    [{option.provider.value}] {_line(option)}", file=out)
     print(file=out)
+    _print_meta(result.meta, out)
     if result.details:
         _print_results(result.details, out, args.max)
     else:
@@ -557,12 +625,18 @@ def _print_season(label: str, result: SeasonIdentification, out: TextIO) -> None
                 print(f"{name:8} seizoen niet gevonden", file=out)
         else:
             print(f"{name:8} {STATUS_LABEL.get(lookup.status.value, lookup.status.value)}" + (f": {lookup.message}" if lookup.message else ""), file=out)
-    if result.notes or result.warnings:
+    if result.meta is not None and not result.ambiguous:
+        print(file=out)
+        _print_meta(result.meta, out)
+    elif result.notes or result.warnings:
         print(file=out)
     for note in result.notes:
         print(f"  - {note}", file=out)
+    # jaar en aantal afleveringen staan al bij de conflicten van de samenvoeging
+    covered = ("aantal afleveringen verschilt", "jaar verschilt") if result.meta is not None and not result.ambiguous else ()
     for warning in result.warnings:
-        print(f"  ! LET OP: {warning}", file=out)
+        if not warning.startswith(covered):
+            print(f"  ! LET OP: {warning}", file=out)
 
 
 def _print_overview(label: str, overview: SeasonOverview, out: TextIO, numbered: bool = False) -> None:

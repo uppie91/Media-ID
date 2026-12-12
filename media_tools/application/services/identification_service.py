@@ -9,7 +9,8 @@ Volgorde (spec §3.9.3/§3.9.4):
 5. pas als er dan nog geen IMDb-ID is: OMDb zoeken met titelvarianten (originele titel,
    zonder accenten, zonder leestekens, zonder lidwoord), steeds met jaarcontrole.
 
-Velden worden hier nog niet samengevoegd; alleen ID's worden gecombineerd.
+Daarna worden de velden van alle providers samengevoegd volgens de prioriteitsmatrix
+(``domain/priorities.py``); afwijkingen staan als ``ConflictRecord`` in ``meta.conflicts``.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from media_tools.application.services.metadata_query_service import MetadataQueryService
+from media_tools.domain.merge import MovieMeta, SeriesMeta, merge_movie, merge_series
 from media_tools.domain.models import (
     CancelToken,
     Candidate,
@@ -26,7 +28,13 @@ from media_tools.domain.models import (
     ProviderIds,
     ProviderName,
 )
-from media_tools.domain.titles import qualifier_year, title_extends, title_similarity, title_variants, titles_match
+from media_tools.domain.titles import (
+    qualifier_year,
+    title_extends,
+    title_similarity,
+    title_variants,
+    titles_match,
+)
 
 SPELLING_SIMILARITY = 0.95  # minimale gelijkenis voor een spellingsvariant ('Transsylvania' ~ 'Transylvania')
 
@@ -100,6 +108,14 @@ def merge_ids(base: ProviderIds, extra: ProviderIds) -> ProviderIds:
     )
 
 
+def merged_meta(kind: MediaKind, ids: ProviderIds, details: dict[ProviderName, LookupResult]) -> MovieMeta | SeriesMeta | None:
+    """Voeg de gevonden details samen; ``None`` als geen enkele provider details leverde."""
+    records = {p: r.value for p, r in details.items() if r.ok and r.value is not None}
+    if not records:
+        return None
+    return merge_movie(records, ids) if kind is MediaKind.MOVIE else merge_series(records, ids)
+
+
 def consistency_warnings(chosen: Candidate, ids: ProviderIds, details: dict[ProviderName, LookupResult]):
     """Signaleer dat providers mogelijk níet dezelfde titel bedoelen (remake, verkeerde ID-koppeling)."""
     for provider, result in details.items():
@@ -127,6 +143,7 @@ class Identification:
     details: dict[ProviderName, LookupResult]
     notes: tuple[str, ...] = field(default_factory=tuple)
     warnings: tuple[str, ...] = field(default_factory=tuple)  # mogelijk verkeerde koppeling: controleren
+    meta: MovieMeta | SeriesMeta | None = None  # samengevoegde velden met bron per veld en conflicten
 
 
 class IdentificationService:
@@ -271,7 +288,6 @@ class IdentificationService:
         return tuple(enriched)
 
     @staticmethod
-    @staticmethod
     def all_options(result: "Identification", limit: int = 40) -> tuple[Candidate, ...]:
         """Kandidaten voor de keuzelijst bij de eerste bruikbare primaire provider."""
         for provider in PRIMARY_ORDER[result.kind]:
@@ -307,7 +323,9 @@ class IdentificationService:
             status = LookupStatus.FOUND
             if ids.imdb is None:
                 notes.append("Geen IMDb-ID gevonden.")
-        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details, tuple(notes), tuple(warnings))
+        meta = merged_meta(kind, ids, details) if chosen is not None else None
+        return Identification(kind, title, year, status, ids, chosen, options if chosen is None else (), searches, details,
+                              tuple(notes), tuple(warnings), meta)
 
     def _omdb_by_variants(self, kind, title, year, extra_titles, cancel, notes) -> Candidate | None:
         for variant in title_variants(title, *extra_titles):

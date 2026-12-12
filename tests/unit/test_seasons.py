@@ -190,7 +190,7 @@ def test_cli_serie_met_seizoen():
     assert "[OMDB]   seizoen bestaat" in out
     assert "[TVMAZE] seizoen-id 646  2008  7 afl." in out
     # de nep-TVDB heeft maar 2 afleveringen in seizoen 1: dat moet als verschil opvallen
-    assert "aantal afleveringen verschilt: tvdb 2, tmdb 7, tvmaze 7" in out
+    assert "afleveringen: tvdb 2 (gekozen), tmdb 7, tvmaze 7  [conflict]" in out
 
 
 def test_cli_specials():
