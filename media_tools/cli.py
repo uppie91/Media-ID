@@ -22,6 +22,7 @@ Voorbeelden::
     media-id query afleveringen --imdb tt0903747 --seizoen 1
     media-id scan films --max 20                            (mappen uit config.json; alleen-lezen)
     media-id scan series --seizoenen --max 5                (seizoensmappen met seizoen-ID's)
+    media-id scan afleveringen "\\\\RASNAS\\TVShows-on-RasNas12\\Bones (2005)\\Bones Season 01"   (bestanden vs TVDB)
     media-id scan films --pad "\\\\RASNAS\\Films-on-RasNas12" --csv films.csv
 """
 
@@ -92,13 +93,16 @@ def _parser() -> argparse.ArgumentParser:
                      help="pad: toon locaties; init: maak lege bestanden aan (overschrijft nooit); toon: ingevulde sleutels en mediapaden")
 
     sc = sub.add_parser("scan", help="scan mediamappen (alleen-lezen) en zoek per map de ID's")
-    sc.add_argument("soort", choices=["films", "3d", "series"], help="welke paden uit config.json")
+    sc.add_argument("soort", choices=["films", "3d", "series", "afleveringen"],
+                    help="films/3d/series: paden uit config.json; afleveringen: één seizoensmap (geef de map op)")
+    sc.add_argument("map", nargs="?", help="afleveringen: de seizoensmap, bijv. \"\\\\RASNAS\\TVShows-on-RasNas12\\Bones (2005)\\Bones Season 01\"")
+    sc.add_argument("--seizoen", type=int, help="afleveringen: seizoennummer als het niet uit de mapnaam te halen is")
     sc.add_argument("--pad", action="append", help="scan dit pad in plaats van de paden uit config.json (mag vaker)")
     sc.add_argument("--max", type=int, help="zoek alleen de eerste N films/series op (handig om te testen)")
     sc.add_argument("--diepte", type=int, default=6, help="hoe diep genre-/collectiemappen worden doorzocht (standaard 6)")
     sc.add_argument("--csv", help="schrijf de tabel ook naar dit CSV-bestand (puntkomma's, opent in Excel)")
     sc.add_argument("--seizoenen", action="store_true", help="series: per seizoensmap het seizoennummer en de seizoen-ID's (TVDB/TMDb/TVMaze)")
-    sc.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value, help="seizoensvolgorde bij --seizoenen")
+    sc.add_argument("--volgorde", choices=[o.value for o in SeasonOrder], default=SeasonOrder.OFFICIAL.value, help="seizoensvolgorde bij --seizoenen en afleveringen")
     sc.add_argument("--json", action="store_true", help="uitvoer als JSON")
 
     ctl = sub.add_parser("controle", help="live controle van een vaste lijst lastige titels")
@@ -720,7 +724,13 @@ def main(
         except ConfigError as exc:
             print(f"Fout: {exc}", file=sys.stderr)
             return 2
-        scan_paths = list(args.pad) if args.pad else list(app_config.paths(args.soort))
+        if args.soort == "afleveringen":
+            scan_paths = [args.map] if args.map else list(args.pad or [])
+            if len(scan_paths) != 1:
+                print('Fout: geef precies één seizoensmap op, bijv. media-id scan afleveringen "\\\\RASNAS\\...\\Season 01"', file=sys.stderr)
+                return 2
+        else:
+            scan_paths = list(args.pad) if args.pad else list(app_config.paths(args.soort))
         if not scan_paths:
             print(f"Fout: geen paden voor '{args.soort}'. Vul media.{args.soort} in {config_path} "
                   "(maak het bestand aan met 'media-id config init') of geef --pad.", file=sys.stderr)
@@ -737,6 +747,10 @@ def main(
         service = build_query_service(credentials)
 
     if args.cmd == "scan":
+        if args.soort == "afleveringen":
+            from media_tools.cli_episodes import run_episode_scan
+
+            return run_episode_scan(args, scan_paths[0], service, out, app_config)
         from media_tools.cli_scan import run_scan
 
         return run_scan(args, scan_paths, service, out, app_config)

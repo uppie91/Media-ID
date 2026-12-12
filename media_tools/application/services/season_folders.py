@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from media_tools.application.services.episode_files import coverage
 from media_tools.application.services.episode_service import EpisodeService
 from media_tools.application.services.folder_identification import ScanStatus, empty_remark
 from media_tools.application.services.metadata_query_service import MetadataQueryService
@@ -112,15 +113,18 @@ def _matched(queries, seasons: SeasonService, overview, base, row, folder, numbe
     ids = _ids(row)
 
     episodes: int | None = None
+    numbers: tuple[int, ...] | None = None  # afleveringsnummers bij de provider
     if number == SPECIALS:
         found = EpisodeService(queries).episodes(seasons.season(overview.series_ids, SPECIALS, order, cancel), cancel)
         if found.status is LookupStatus.FOUND or found.extras:
-            episodes = len(found.lines)
+            numbers = tuple(ln.number for ln in found.lines)
+            episodes = len(numbers)
             if found.extras:
                 remarks.append(f"{len(found.extras)} extra's bij de provider niet meegeteld")
     elif base is ProviderName.TVDB and len(row.by_provider[base]) == 1:
         result = queries.episodes(overview.series_ids, number, order, [ProviderName.TVDB], cancel).get(ProviderName.TVDB)
         if result is not None and result.ok:
+            numbers = tuple(e.number for e in result.value)
             episodes = len(result.value)
     if episodes is None:
         recs = row.by_provider.get(base) or ()
@@ -138,6 +142,12 @@ def _matched(queries, seasons: SeasonService, overview, base, row, folder, numbe
         if status is ScanStatus.OK:
             status = ScanStatus.EMPTY
         remarks.append(empty_remark(folder))
+    elif folder.video_names and numbers is not None:
+        cov = coverage(folder.video_names, number, numbers)
+        if not cov.complete and status is ScanStatus.OK:
+            status = ScanStatus.CHECK
+        if cov.summary():
+            remarks.append(cov.summary())
     elif episodes is not None and folder.videos != episodes and status is ScanStatus.OK:
         status = ScanStatus.CHECK
         more = "meer" if folder.videos > episodes else "minder"
