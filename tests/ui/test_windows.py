@@ -1,21 +1,25 @@
-"""Startvenster en bibliotheekvenster met nep-mappen (geen netwerk, geen providers)."""
+"""Hoofdvenster met bibliotheken, mappenboom en details, op nep-mappen (geen netwerk, geen providers)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from media_tools.application.services.library import LibrarySection, library_sections
+from media_tools.infrastructure.config.app_config import write_config_template
+from media_tools.infrastructure.config.credentials import write_template
 from media_tools.infrastructure.filesystem.folder_scanner import list_entries
-from media_tools.ui.library_window import (
+from media_tools.ui.gui import load_sections
+from media_tools.ui.library_tree import (
     LOADED,
     PATH_ROLE,
     STATE_ROLE,
-    LibraryWindow,
+    LibraryTree,
     level_name,
 )
-from media_tools.ui.start_window import StartWindow
+from media_tools.ui.main_window import EditableFile, MainWindow
 
 pytestmark = pytest.mark.ui
 
@@ -28,98 +32,147 @@ def bibliotheek(tmp_path: Path) -> dict[str, Path]:
     (films / "Drama").mkdir()
     series = tmp_path / "Series"
     (series / "Bones (2005)" / "Bones Season 01").mkdir(parents=True)
-    return {"films": films, "series": series, "missing": tmp_path / "3D-weg"}
+    return {"films": films, "series": series, "missing": tmp_path / "3D-weg", "tmp": tmp_path}
 
 
-def _children(window: LibraryWindow, item) -> list[str]:
+def _children(item) -> list[str]:
     return [item.child(r).text() for r in range(item.rowCount())]
 
 
-def _root(window: LibraryWindow):
-    return window.model.item(0)
-
-
-def test_startvenster_toont_drie_bibliotheken_en_bereikbaarheid(qtbot, bibliotheek) -> None:
-    sections = library_sections({"films": (str(bibliotheek["films"]),), "3d": (str(bibliotheek["missing"]),)})
-    window = StartWindow(sections, list_entries)
+def _window(qtbot, media: dict, tmp: Path, opened: list | None = None) -> MainWindow:
+    files = [
+        EditableFile("config.json", tmp / "config.json", write_config_template),
+        EditableFile("secrets.json", tmp / "secrets.json", write_template),
+    ]
+    holder = {"media": media}
+    window = MainWindow(
+        lambda: (library_sections(holder["media"]), ""),
+        list_entries,
+        files,
+        (opened.append if opened is not None else lambda p: None),
+    )
+    window._holder = holder  # voor tests die de configuratie wijzigen
     qtbot.addWidget(window)
+    return window
+
+
+def test_een_venster_met_drie_bibliotheken_en_bereikbaarheid(qtbot, bibliotheek) -> None:
+    window = _window(qtbot, {"films": (str(bibliotheek["films"]),), "3d": (str(bibliotheek["missing"]),)}, bibliotheek["tmp"])
     assert [b.text() for b in window.buttons.values()] == ["Films", "3D", "Series"]
     assert not window.buttons["series"].isEnabled()
-    assert "Geen pad in config.json" in window.status_labels["series"].text()
-    qtbot.waitUntil(lambda: window._pending == 0)
-    assert "bereikbaar" in window.status_labels["films"].text()
-    assert "niet bereikbaar: map niet gevonden" in window.status_labels["3d"].text()
+    assert window.status_labels["series"].text() == "geen pad in config.json"
+    qtbot.waitUntil(lambda: window.pending_checks == 0)
+    assert window.status_labels["films"].text() == "bereikbaar"
+    assert window.status_labels["3d"].text() == "niet bereikbaar: map niet gevonden"
+    assert str(bibliotheek["missing"]) in window.buttons["3d"].toolTip()
+    # De eerste ingestelde bibliotheek staat meteen open, in hetzelfde venster.
+    assert window.active_kind == "films" and window.buttons["films"].isChecked()
+    assert window.stack.currentWidget() is window.trees["films"]
 
 
-def test_klik_opent_een_venster_per_bibliotheek(qtbot, bibliotheek) -> None:
-    sections = library_sections({"films": (str(bibliotheek["films"]),)})
-    window = StartWindow(sections, list_entries)
-    qtbot.addWidget(window)
+def test_wisselen_houdt_boom_per_bibliotheek_en_detailpaneel_volgt(qtbot, bibliotheek) -> None:
+    window = _window(qtbot, {"films": (str(bibliotheek["films"]),), "series": (str(bibliotheek["series"]),)}, bibliotheek["tmp"])
+    films = window.trees["films"]
+    root = films.model.item(0)
+    qtbot.waitUntil(lambda: root.data(STATE_ROLE) == LOADED)
+    films.tree.setCurrentIndex(root.child(0).index())
+    assert window.detail.lbl_title.text() == "Action (1983 - 2026)"
+    assert window.detail.lbl_level.text() == "Genre"
+
+    window.buttons["series"].click()
+    series = window.trees["series"]
+    assert window.stack.currentWidget() is series
+    assert window.detail.lbl_title.text() == "Selecteer een map"
+    sroot = series.model.item(0)
+    qtbot.waitUntil(lambda: sroot.data(STATE_ROLE) == LOADED)
+    series.tree.setCurrentIndex(sroot.child(0).index())
+    assert window.detail.lbl_level.text() == "Serie"
+
     window.buttons["films"].click()
-    first = window.windows["films"]
-    qtbot.addWidget(first)
-    assert first.isVisible() and first.windowTitle() == "Media-ID – Films"
-    window.buttons["films"].click()
-    assert window.windows["films"] is first  # geen tweede venster
+    assert window.trees["films"] is films  # zelfde boom, niet opnieuw opgebouwd
+    assert window.detail.lbl_title.text() == "Action (1983 - 2026)"
+
+
+def test_instellingen_bewerken_maakt_sjabloon_en_opent_editor(qtbot, bibliotheek) -> None:
+    opened: list[Path] = []
+    window = _window(qtbot, {}, bibliotheek["tmp"], opened)
+    assert window.active_kind is None
+    window.edit_actions["secrets.json"].trigger()
+    secrets = bibliotheek["tmp"] / "secrets.json"
+    assert opened == [secrets] and secrets.exists()
+    assert "Leeg sjabloon aangemaakt" in window.statusBar().currentMessage()
+    secrets.write_text(json.dumps({"tmdb_api_key": "GEHEIM123"}), encoding="utf-8")
+    window.edit_actions["secrets.json"].trigger()
+    assert "GEHEIM123" not in window.statusBar().currentMessage()
+    assert json.loads(secrets.read_text(encoding="utf-8")) == {"tmdb_api_key": "GEHEIM123"}  # niet overschreven
+
+
+def test_instellingen_opnieuw_laden_leest_nieuwe_paden(qtbot, bibliotheek) -> None:
+    window = _window(qtbot, {}, bibliotheek["tmp"])
+    assert not window.buttons["films"].isEnabled()
+    window._holder["media"] = {"films": (str(bibliotheek["films"]),)}
+    window.act_reload.trigger()
+    assert window.buttons["films"].isEnabled() and window.active_kind == "films"
+    qtbot.waitUntil(lambda: window.pending_checks == 0)
+    assert window.status_labels["films"].text() == "bereikbaar"
+
+
+def test_load_sections_meldingen(tmp_path: Path) -> None:
+    sections, message = load_sections(tmp_path / "config.json")
+    assert [s.configured for s in sections] == [False, False, False] and "Geen config.json" in message
+    (tmp_path / "config.json").write_text("{kapot", encoding="utf-8")
+    _, message = load_sections(tmp_path / "config.json")
+    assert "kan niet worden gebruikt" in message
+    (tmp_path / "config.json").write_text(json.dumps({"media": {"3d": ["X"]}}), encoding="utf-8")
+    sections, message = load_sections(tmp_path / "config.json")
+    assert message == "" and sections[1].paths == ("X",)
+
+
+def _tree(qtbot, kind: str, path: Path) -> LibraryTree:
+    tree = LibraryTree(LibrarySection(kind, kind, (str(path),)), list_entries)
+    qtbot.addWidget(tree)
+    return tree
 
 
 def test_boom_laadt_eerste_laag_en_dieper_bij_openklappen(qtbot, bibliotheek) -> None:
-    section = LibrarySection("films", "Films", (str(bibliotheek["films"]),))
-    window = LibraryWindow(section, list_entries)
-    qtbot.addWidget(window)
-    root = _root(window)
+    tree = _tree(qtbot, "films", bibliotheek["films"])
+    root = tree.model.item(0)
     qtbot.waitUntil(lambda: root.data(STATE_ROLE) == LOADED)
-    assert _children(window, root) == ["Action (1983 - 2026)", "Drama"]
-    assert window.model.horizontalHeaderItem(0).text() == "Genres"
+    assert _children(root) == ["Action (1983 - 2026)", "Drama"]
+    assert tree.model.horizontalHeaderItem(0).text() == "Genres"
 
     genre = root.child(0)
-    window.tree.expand(genre.index())
+    tree.tree.expand(genre.index())
     qtbot.waitUntil(lambda: genre.data(STATE_ROLE) == LOADED)
-    assert _children(window, genre) == ["Heat (1995)"]  # alleen mappen, geen bestanden
+    assert _children(genre) == ["Heat (1995)"]  # alleen mappen, geen bestanden
 
     drama = root.child(1)
-    window.tree.expand(drama.index())
+    tree.tree.expand(drama.index())
     qtbot.waitUntil(lambda: drama.data(STATE_ROLE) == LOADED)
-    assert _children(window, drama) == ["(geen submappen)"]
-
-
-def test_selectie_vult_detailpaneel(qtbot, bibliotheek) -> None:
-    section = LibrarySection("series", "Series", (str(bibliotheek["series"]),))
-    window = LibraryWindow(section, list_entries)
-    qtbot.addWidget(window)
-    root = _root(window)
-    qtbot.waitUntil(lambda: root.data(STATE_ROLE) == LOADED)
-    window.tree.setCurrentIndex(root.child(0).index())
-    assert window.lbl_title.text() == "Bones (2005)"
-    assert window.lbl_level.text() == "Serie"
-    assert window.lbl_path.text() == str(bibliotheek["series"] / "Bones (2005)")
+    assert _children(drama) == ["(geen submappen)"]
 
 
 def test_onbereikbare_hoofdmap_geeft_melding(qtbot, bibliotheek) -> None:
-    section = LibrarySection("3d", "3D", (str(bibliotheek["missing"]),))
-    window = LibraryWindow(section, list_entries)
-    qtbot.addWidget(window)
-    root = _root(window)
+    tree = _tree(qtbot, "3d", bibliotheek["missing"])
+    root = tree.model.item(0)
     qtbot.waitUntil(lambda: root.rowCount() == 1 and root.child(0).text().startswith("Kan map niet lezen"))
 
 
 def test_verversen_behoudt_opengeklapte_mappen_en_selectie(qtbot, bibliotheek) -> None:
-    section = LibrarySection("films", "Films", (str(bibliotheek["films"]),))
-    window = LibraryWindow(section, list_entries)
-    qtbot.addWidget(window)
-    root = _root(window)
+    tree = _tree(qtbot, "films", bibliotheek["films"])
+    root = tree.model.item(0)
     qtbot.waitUntil(lambda: root.data(STATE_ROLE) == LOADED)
     genre = root.child(0)
-    window.tree.expand(genre.index())
+    tree.tree.expand(genre.index())
     qtbot.waitUntil(lambda: genre.data(STATE_ROLE) == LOADED)
-    window.tree.setCurrentIndex(genre.child(0).index())
-    selected = window.selected_path()
+    tree.tree.setCurrentIndex(genre.child(0).index())
+    selected = tree.selected_path()
 
     (bibliotheek["films"] / "Comedy").mkdir()
-    window.refresh()
-    qtbot.waitUntil(lambda: window.selected_path() == selected)
-    root = _root(window)
-    assert _children(window, root) == ["Action (1983 - 2026)", "Comedy", "Drama"]
+    tree.refresh()
+    qtbot.waitUntil(lambda: tree.selected_path() == selected)
+    root = tree.model.item(0)
+    assert _children(root) == ["Action (1983 - 2026)", "Comedy", "Drama"]
     assert root.child(0).data(PATH_ROLE) == str(bibliotheek["films"] / "Action (1983 - 2026)")
 
 

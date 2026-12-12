@@ -1,22 +1,16 @@
-"""Bibliotheekvenster: links de mappenboom van één bibliotheek, rechts de details van de selectie.
+"""Mappenboom van één bibliotheek (Films, 3D of Series). Alleen-lezen.
 
-Alleen-lezen. De boom toont alleen mappen en leest een map pas als je hem openklapt; het lezen
-gebeurt op de achtergrond, zodat een trage of onbereikbare netwerkschijf het venster niet bevriest.
+De boom toont alleen mappen en leest een map pas als je hem openklapt; het lezen gebeurt op de
+achtergrond, zodat een trage of onbereikbare netwerkschijf het venster niet bevriest.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, Qt
-from PySide6.QtGui import QAction, QKeySequence, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (
-    QFormLayout,
-    QLabel,
-    QMainWindow,
-    QSplitter,
-    QTreeView,
-    QVBoxLayout,
-    QWidget,
-)
+from dataclasses import dataclass
+
+from PySide6.QtCore import QModelIndex, Qt, Signal
+from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import QTreeView, QVBoxLayout, QWidget
 
 from media_tools.application.services.library import (
     FIRST_LEVEL_LABELS,
@@ -48,7 +42,21 @@ def level_name(kind: str, depth: int) -> str:
     return LEVEL_NAMES.get(kind, {}).get(depth, "Map")
 
 
-class LibraryWindow(QMainWindow):
+@dataclass(frozen=True)
+class FolderSelection:
+    kind: str
+    name: str
+    path: str
+    depth: int
+
+    @property
+    def level(self) -> str:
+        return level_name(self.kind, self.depth)
+
+
+class LibraryTree(QWidget):
+    selection_changed = Signal(object)  # FolderSelection of None
+
     def __init__(self, section: LibrarySection, listdir: ListDir, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.section = section
@@ -56,9 +64,6 @@ class LibraryWindow(QMainWindow):
         self._generation = 0  # verhoogd bij verversen: oude achtergrondresultaten worden genegeerd
         self._restore_expanded: set[str] = set()
         self._restore_selected: str | None = None
-
-        self.setWindowTitle(f"Media-ID – {section.label}")
-        self.resize(1400, 840)
 
         self.model = QStandardItemModel(self)
         self.model.setHorizontalHeaderLabels([FIRST_LEVEL_LABELS.get(section.kind, "Mappen")])
@@ -69,55 +74,12 @@ class LibraryWindow(QMainWindow):
         self.tree.expanded.connect(self._on_expanded)
         self.tree.selectionModel().currentChanged.connect(self._on_current_changed)
 
-        self.detail = self._build_detail()
-
-        splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        splitter.addWidget(self.tree)
-        splitter.addWidget(self.detail)
-        splitter.setSizes([520, 880])
-        self.setCentralWidget(splitter)
-
-        menu = self.menuBar().addMenu("&Bestand")
-        self.act_refresh = QAction("Ververs", self)
-        self.act_refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
-        self.act_refresh.triggered.connect(self.refresh)
-        act_close = QAction("Sluiten", self)
-        act_close.setShortcut(QKeySequence(QKeySequence.StandardKey.Close))
-        act_close.triggered.connect(self.close)
-        menu.addAction(self.act_refresh)
-        menu.addAction(act_close)
-        toolbar = self.addToolBar("Werkbalk")
-        toolbar.setMovable(False)
-        toolbar.addAction(self.act_refresh)
-
-        self.statusBar().showMessage(f"{section.label}: " + " | ".join(section.paths) if section.paths else "Geen pad in config.json")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.tree)
         self._populate_roots()
 
     # --- opbouw ---------------------------------------------------------------------------
-
-    def _build_detail(self) -> QWidget:
-        panel = QWidget(self)
-        layout = QVBoxLayout(panel)
-        self.lbl_title = QLabel("Selecteer links een map", panel)
-        font = self.lbl_title.font()
-        font.setPointSize(font.pointSize() + 4)
-        font.setBold(True)
-        self.lbl_title.setFont(font)
-        layout.addWidget(self.lbl_title)
-        form = QFormLayout()
-        self.lbl_level = QLabel("—", panel)
-        self.lbl_path = QLabel("—", panel)
-        self.lbl_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.lbl_path.setWordWrap(True)
-        form.addRow("Soort:", self.lbl_level)
-        form.addRow("Pad:", self.lbl_path)
-        layout.addLayout(form)
-        note = QLabel("Status, ID's en keuzes volgen in een volgende stap. Er wordt niets gewijzigd.", panel)
-        note.setStyleSheet("color: gray;")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        layout.addStretch(1)
-        return panel
 
     def _make_folder_item(self, name: str, path: str, depth: int) -> QStandardItem:
         item = QStandardItem(name)
@@ -137,7 +99,7 @@ class LibraryWindow(QMainWindow):
             self.tree.expand(item.index())
             if path == self._restore_selected:
                 self.tree.setCurrentIndex(item.index())
-        if len(self.section.paths) == 0:
+        if not self.section.paths:
             empty = QStandardItem(f"Geen pad voor '{self.section.kind}' in config.json")
             empty.setEnabled(False)
             root.appendRow(empty)
@@ -214,22 +176,20 @@ class LibraryWindow(QMainWindow):
 
     # --- selectie en verversen --------------------------------------------------------------
 
-    def _on_current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
-        item = self.model.itemFromIndex(current) if current.isValid() else None
-        path = item.data(PATH_ROLE) if item is not None else None
-        if not path:
-            self.lbl_title.setText("Selecteer links een map")
-            self.lbl_level.setText("—")
-            self.lbl_path.setText("—")
-            return
-        self.lbl_title.setText(item.text())
-        self.lbl_level.setText(level_name(self.section.kind, item.data(DEPTH_ROLE)))
-        self.lbl_path.setText(path)
-
-    def selected_path(self) -> str | None:
+    def current_selection(self) -> FolderSelection | None:
         index = self.tree.currentIndex()
         item = self.model.itemFromIndex(index) if index.isValid() else None
-        return item.data(PATH_ROLE) if item is not None else None
+        path = item.data(PATH_ROLE) if item is not None else None
+        if not path:
+            return None
+        return FolderSelection(self.section.kind, item.text(), path, item.data(DEPTH_ROLE))
+
+    def selected_path(self) -> str | None:
+        selection = self.current_selection()
+        return selection.path if selection else None
+
+    def _on_current_changed(self, _current: QModelIndex, _previous: QModelIndex) -> None:
+        self.selection_changed.emit(self.current_selection())
 
     def _expanded_paths(self) -> set[str]:
         paths: set[str] = set()
