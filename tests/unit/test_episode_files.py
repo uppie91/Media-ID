@@ -194,3 +194,85 @@ def test_cli_afleveringen_zonder_seizoennummer(tmp_path, capsys):
     (tmp_path / "Serie" / "Diversen").mkdir(parents=True)
     code = main(["scan", "afleveringen", str(tmp_path / "Serie" / "Diversen")], service=fast_service(Credentials(), FakeTransport()), out=io.StringIO())
     assert code == 2 and "--seizoen" in capsys.readouterr().err
+
+
+def test_ondertitel_zonder_taal_toont_srt():
+    name = br(1, "Awakening", 147881)
+    stem = os.path.splitext(name)[0]
+    results, _ = run_check([name], [stem + ".srt", stem + ".en.srt"])
+    assert results[0].subtitles == ("srt", "en")
+
+
+# --- serie en seizoen kiezen zonder volledig pad ---------------------------------------
+
+@pytest.fixture
+def tv(tmp_path, monkeypatch):
+    """TV-map met genre, twee series met 'Buck' en seizoensmappen; providers nagebootst."""
+    import media_tools.cli_episodes as ce
+    from media_tools.application.services.episode_service import SeasonEpisodes
+    from media_tools.application.services.folder_identification import FolderResult
+    from media_tools.application.services.season_service import SeasonIdentification
+    from media_tools.domain.models import LookupStatus, ProviderIds, ProviderName, SeasonOrder
+
+    root = tmp_path / "TV"
+    br_dir = root / "SciFi (1979 - 2020)" / f"{BR} (1979) {{imdb-tt0078579}}"
+    for n in (1, 2):
+        d = br_dir / f"{BR} Season {n:02d} (1979) {{tvdbs-{7595 + n}}}"
+        d.mkdir(parents=True)
+        (d / br(1, "Awakening", 147881).replace("S01", f"S{n:02d}")).write_text("")
+    (root / "Buckaroo Banzai (2030)" / "Season 1").mkdir(parents=True)
+    (root / "Bones (2005)" / "Season 1").mkdir(parents=True)
+    (tmp_path / "config.json").write_text(json.dumps({"media": {"series": [str(root)]}}))
+    monkeypatch.setenv("MEDIA_ID_CONFIG_FILE", str(tmp_path / "config.json"))
+
+    ids = ProviderIds(imdb="tt0078579", tmdb=2443, tvdb=74523)
+    seen = {}
+
+    def season(self, i, n, o):
+        seen["season"] = n
+        return SeasonIdentification(n, "regulier", SeasonOrder.OFFICIAL, ids, LookupStatus.FOUND, {ProviderName.TVDB: 7595 + n})
+
+    monkeypatch.setattr(ce, "identify_folder", lambda ident, folder, **kw: FolderResult(folder, ScanStatus.OK, folder.name, 1979, ids))
+    monkeypatch.setattr(ce.SeasonService, "season", season)
+    monkeypatch.setattr(ce.EpisodeService, "episodes", lambda self, s: SeasonEpisodes(s, LookupStatus.FOUND, 1979, "en", LINES, {}))
+    return root, br_dir, seen
+
+
+def scan(argv, answers=()):
+    from media_tools.cli import main
+    from media_tools.infrastructure.config.credentials import Credentials
+    from tests.fakes import FakeTransport, fast_service
+
+    replies = list(answers)
+    out = io.StringIO()
+    code = main(["scan", "afleveringen", *argv], service=fast_service(Credentials(), FakeTransport()), out=out,
+                ask=(lambda _: replies.pop(0)) if answers else None)
+    return code, out.getvalue()
+
+
+def test_serienaam_en_seizoennummer(tv):
+    _, _, seen = tv
+    code, text = scan(["buck rogers", "--seizoen", "2"])
+    assert code == 0 and seen["season"] == 2 and "Season 02" in text
+
+
+def test_meerdere_series_keuzelijst(tv):
+    code, text = scan(["Buck", "--seizoen", "1"])
+    assert code == 2 and "Buckaroo Banzai" in text and "Kies met --keuze" in text
+    code, text = scan(["Buck", "--seizoen", "1", "--keuze", "1"])
+    assert code == 0 and f"{BR} Season 01" in text
+
+
+def test_seizoen_kiezen_uit_lijst(tv):
+    _, br_dir, seen = tv
+    code, text = scan([str(br_dir)], answers=["2"])
+    assert code == 0 and "seizoen 1" in text and "seizoen 2" in text and seen["season"] == 2
+    code, text = scan(["Buck Rogers"])
+    assert code == 2 and "Kies een seizoen met --seizoen N" in text
+
+
+def test_niet_gevonden_en_onbekend_seizoen(tv):
+    code, text = scan(["Doctor Who", "--seizoen", "1"])
+    assert code == 2 and "Geen seriemap gevonden" in text
+    code, text = scan(["Buck Rogers", "--seizoen", "5"])
+    assert code == 2 and "(wel: 1, 2)" in text

@@ -186,3 +186,50 @@ def list_media_files(
 
     walk(folder, 0, True)
     return videos, subtitles
+
+
+def find_series_folders(
+    roots: tuple[str, ...] | list[str],
+    term: str,
+    max_depth: int = 3,
+    listdir: Callable[[str], list[Entry]] = list_entries,
+) -> list[Entry]:
+    """Seriemappen onder ``roots`` waarvan de naam ``term`` bevat (zonder hoofdletters/accenten/leestekens).
+
+    Alleen mapnamen. Er wordt alleen afgedaald in mappen zonder jaartal of met een jaarbereik
+    (genre-/groeperingsmappen); een map met een jaartal die niet past, is een andere serie."""
+    from media_tools.domain.folder_names import season_number_from_folder
+    from media_tools.domain.titles import normalize_title
+
+    wanted = normalize_title(term)
+    found: list[Entry] = []
+
+    def walk(path: str, depth: int) -> None:
+        try:
+            entries = listdir(path)
+        except OSError:
+            return
+        for e in entries:
+            if not e.is_dir or season_number_from_folder(e.name) is not None and depth > 1:
+                continue
+            if wanted and wanted in normalize_title(e.name):
+                found.append(e)
+                continue
+            parsed = parse_folder_name(e.name)
+            if depth < max_depth and (parsed.year is None or parsed.year_range is not None):
+                walk(e.path, depth + 1)
+
+    for root in roots:
+        walk(root, 1)
+    return sorted(found, key=lambda e: e.name.casefold())
+
+
+def season_folders(series_path: str, listdir: Callable[[str], list[Entry]] = list_entries) -> list[tuple[int, Entry]]:
+    """(seizoennummer, map) van de seizoensmappen direct onder een seriemap, op nummer gesorteerd."""
+    from media_tools.domain.folder_names import season_number_from_folder
+
+    out = []
+    for e in listdir(series_path):
+        if e.is_dir and (n := season_number_from_folder(e.name)) is not None:
+            out.append((n, e))
+    return sorted(out, key=lambda item: (item[0], item[1].name.casefold()))
