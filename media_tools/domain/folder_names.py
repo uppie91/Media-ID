@@ -43,12 +43,13 @@ def parse_extensions(value: str | list[str] | tuple[str, ...]) -> tuple[str, ...
     return tuple(out)
 
 
+# 'Season 01' mag ook midden in de naam staan: 'Battlestar Galactica Season 01 (2004) {imdb-...}'
 _SEASON_NUMBER = re.compile(
-    r"^(?:season|seizoen|series|serie|staffel|saison|temporada|stagione|sezon)[\s._-]*(\d{1,3})(?!\d)"
-    r"|^s(\d{1,3})(?!\d)(?![e\d])",
+    r"(?<![^\W_])(?:season|seizoen|series|serie|staffel|saison|temporada|stagione|sezon)[\s._-]*(\d{1,3})(?!\d)",
     re.IGNORECASE,
 )
-_SPECIALS = re.compile(r"^(?:specials?|season[\s._-]*specials?|seizoen[\s._-]*specials?)\b", re.IGNORECASE)
+_SHORT_SEASON = re.compile(r"(?<![^\W_])s(\d{1,3})(?![\de])(?![^\W_])", re.IGNORECASE)  # 'S01', niet 'S01E01'
+_SPECIALS = re.compile(r"(?<![^\W_])(?:season[\s._-]*|seizoen[\s._-]*)?specials?(?![^\W_])", re.IGNORECASE)
 _EXTRAS = re.compile(r"^(?:extras?|featurettes?|bonus|behind[\s._-]the[\s._-]scenes|deleted[\s._-]scenes|trailers?)\b", re.IGNORECASE)
 
 
@@ -57,20 +58,20 @@ def is_extras_folder(name: str) -> bool:
 
 
 def season_number_from_folder(name: str) -> int | None:
-    """'Season 01' -> 1, 'Seizoen 3 (2012)' -> 3, 'S02' -> 2, 'Series 1' -> 1, 'Specials' -> 0.
+    """'Season 01' -> 1, 'Seizoen 3 (2012)' -> 3, 'S02' -> 2, 'Series 1' -> 1, 'Specials' -> 0,
+    ook met de serienaam ervoor: 'Battlestar Galactica Season 01 (2004) {imdb-...}' -> 1.
     ``None`` als de naam geen seizoen aanduidt (ook voor 'Extras')."""
-    text = name.strip()
-    if _SPECIALS.match(text):
+    text, _ = _strip_ids(name.strip())
+    if _SPECIALS.search(text):
         return 0
-    match = _SEASON_NUMBER.match(text)
-    if not match:
-        return None
-    return int(match.group(1) or match.group(2))
+    match = _SEASON_NUMBER.search(text) or _SHORT_SEASON.search(text)
+    return int(match.group(1)) if match else None
 
 _ID_PATTERNS = {
     "imdb": re.compile(r"[\[{(]\s*imdb(?:id)?[-=: ]\s*(tt\d{7,})\s*[\]})]", re.I),
     "tmdb": re.compile(r"[\[{(]\s*tmdb(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),
     "tvdb": re.compile(r"[\[{(]\s*tvdb(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),
+    "tvdbs": re.compile(r"[\[{(]\s*tvdbs(?:id)?[-=: ]\s*(\d+)\s*[\]})]", re.I),  # TVDB-seizoen-ID
 }
 _YEAR_RANGE = re.compile(r"[(\[]\s*((?:18|19|20)\d{2})\s*[-\u2013]\s*((?:18|19|20)\d{2})\s*[)\]]")
 _BARE_IMDB = re.compile(r"\b(tt\d{7,})\b", re.I)
@@ -93,6 +94,7 @@ class ParsedName:
     tags: tuple[str, ...] = ()  # bijv. '3D', 'HSBS', '1080p'
     # '(1983 - 2026)': oudste en nieuwste film onder een genre- of collectiemap; nooit een filmjaar
     year_range: tuple[int, int] | None = None
+    tvdb_season: int | None = None  # '{tvdbs-5951}': TVDB-seizoen-ID in de naam van een seizoensmap
 
 
 class FolderRole(str, Enum):
@@ -115,6 +117,7 @@ class ScannedFolder:
     role: FolderRole = FolderRole.MEDIA
     videos: int = 0  # aantal videobestanden direct in deze map
     subtitles: int = 0  # aantal ondertitelbestanden direct in deze map
+    other_exts: tuple[str, ...] = ()  # lege map: extensies van de bestanden die er wél staan (ter controle)
 
 
 def _strip_ids(text: str) -> tuple[str, ProviderIds]:
@@ -145,7 +148,22 @@ def _valid(year: str) -> bool:
     return MIN_YEAR <= int(year) <= MAX_YEAR
 
 
+def season_id_from_name(name: str) -> int | None:
+    match = _ID_PATTERNS["tvdbs"].search(name)
+    return int(match.group(1)) if match else None
+
+
 def parse_folder_name(name: str) -> ParsedName:
+    parsed = _parse(name)
+    season_id = season_id_from_name(name)
+    if season_id is None:
+        return parsed
+    from dataclasses import replace
+
+    return replace(parsed, tvdb_season=season_id)
+
+
+def _parse(name: str) -> ParsedName:
     text, ids = _strip_ids(name)
     year_range: tuple[int, int] | None = None
     if (r := _YEAR_RANGE.search(text)) and _valid(r.group(1)) and _valid(r.group(2)):

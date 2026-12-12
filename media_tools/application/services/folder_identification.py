@@ -69,6 +69,12 @@ class ScanUnit:
     seasons: tuple[ScannedFolder, ...] = ()  # series: de seizoens- en extra'smappen eronder
 
 
+def empty_remark(folder: ScannedFolder) -> str:
+    if folder.other_exts:
+        return "geen videobestanden; wel: " + ", ".join(folder.other_exts)
+    return "geen videobestanden (ook niet in submappen)"
+
+
 def _season_like(name: str) -> bool:
     return season_number_from_folder(name) is not None or is_extras_folder(name)
 
@@ -85,14 +91,15 @@ def scan_units(entries: list[ScannedFolder], kind: MediaKind) -> list[ScanUnit]:
     for e in entries:
         if e.role is FolderRole.GROUP:
             continue
-        if e.role in (FolderRole.EMPTY, FolderRole.ERROR):
+        season_of_series = kind is MediaKind.SERIES and _season_like(e.name) and os.path.dirname(e.relative)
+        if e.role in (FolderRole.EMPTY, FolderRole.ERROR) and not (season_of_series and e.role is FolderRole.EMPTY):
             units.append(ScanUnit(e, identify=False))
         elif e.role is FolderRole.FILE:
             if kind is MediaKind.SERIES:
                 units.append(ScanUnit(e, "los bestand", identify=False))
             else:
                 units.append(ScanUnit(e, "los bestand"))
-        elif kind is MediaKind.SERIES and _season_like(e.name) and os.path.dirname(e.relative):
+        elif season_of_series:  # ook een lege seizoensmap hoort bij de serie
             key = os.path.dirname(e.path)
             if key not in series:
                 parent = os.path.dirname(e.relative)
@@ -155,7 +162,7 @@ def identify_folder(
     if folder.error:
         return FolderResult(folder, ScanStatus.ERROR, remark=folder.error)
     if folder.role is FolderRole.EMPTY:
-        return FolderResult(folder, ScanStatus.EMPTY, remark="geen videobestanden")
+        return FolderResult(folder, ScanStatus.EMPTY, remark=empty_remark(folder))
     parsed = folder.parsed
     if parsed is None or not parsed.title:
         return FolderResult(folder, ScanStatus.NOT_FOUND, remark="geen titel in mapnaam")

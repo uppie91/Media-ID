@@ -11,10 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from media_tools.application.services.episode_service import EpisodeService
-from media_tools.application.services.folder_identification import ScanStatus
+from media_tools.application.services.folder_identification import ScanStatus, empty_remark
 from media_tools.application.services.metadata_query_service import MetadataQueryService
 from media_tools.application.services.season_service import SPECIALS, SeasonOverview, SeasonService
-from media_tools.domain.folder_names import ScannedFolder, is_extras_folder, season_number_from_folder
+from media_tools.domain.folder_names import FolderRole, ScannedFolder, is_extras_folder, season_number_from_folder
 from media_tools.domain.models import CancelToken, LookupStatus, ProviderIds, ProviderName, SeasonOrder
 
 ID_PROVIDERS = (ProviderName.TVDB, ProviderName.TMDB, ProviderName.TVMAZE)
@@ -126,7 +126,19 @@ def _matched(queries, seasons: SeasonService, overview, base, row, folder, numbe
         recs = row.by_provider.get(base) or ()
         episodes = recs[0].episode_count if len(recs) == 1 else None
 
-    if episodes is not None and folder.videos != episodes and status is ScanStatus.OK:
+    expected_id = folder.parsed.tvdb_season if folder.parsed else None
+    if expected_id is not None and status is not ScanStatus.ERROR:
+        found = ids.get(ProviderName.TVDB)
+        if found is not None and found != expected_id:
+            status = ScanStatus.MISMATCH
+            remarks.insert(0, f"tvdbs in mapnaam {expected_id}, gevonden {found}")
+        elif found == expected_id:
+            remarks.insert(0, "tvdbs in mapnaam klopt")
+    if folder.role is FolderRole.EMPTY:
+        if status is ScanStatus.OK:
+            status = ScanStatus.EMPTY
+        remarks.append(empty_remark(folder))
+    elif episodes is not None and folder.videos != episodes and status is ScanStatus.OK:
         status = ScanStatus.CHECK
         more = "meer" if folder.videos > episodes else "minder"
         remarks.append(f"{folder.videos} video's, {episodes} afleveringen bij {base.value} ({more} bestanden; dubbele afleveringen of ontbrekend?)")

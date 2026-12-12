@@ -116,7 +116,8 @@ def _folder(entry: Entry, relative, depth, ctx: _Ctx) -> Iterator[ScannedFolder]
         yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.MEDIA, videos=videos, subtitles=subtitles)
         return
     if not any(c.is_dir for c in children) and not videos:
-        yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.EMPTY)
+        yield ScannedFolder(entry.path, entry.name, relative, parsed, role=FolderRole.EMPTY, subtitles=subtitles,
+                            other_exts=_other_exts(children))
         return
     if depth >= ctx.max_depth:
         yield ScannedFolder(entry.path, entry.name, relative, parsed, error=f"dieper dan {ctx.max_depth} niveaus, niet verder gezocht",
@@ -137,3 +138,13 @@ def _reason(exc: OSError) -> str:
     if isinstance(exc, FileNotFoundError):
         return "pad bestaat niet of is niet bereikbaar"
     return exc.strerror or exc.__class__.__name__
+
+
+def _other_exts(children: list[Entry]) -> tuple[str, ...]:
+    """'.nfo x2', '.part' ...: wat er in een map zonder video wel staat."""
+    counts: dict[str, int] = {}
+    for c in children:
+        if not c.is_dir:
+            ext = _ext(c.name) or "(geen extensie)"
+            counts[ext] = counts.get(ext, 0) + 1
+    return tuple(f"{e} x{n}" if n > 1 else e for e, n in sorted(counts.items()))
