@@ -116,3 +116,44 @@ def test_lookup_geeft_voorstel_met_imdb(tmp_path: Path) -> None:
     proposal = lookup(IdentificationService(fast_service(KEYS, asterix_transport())), details)
     assert proposal.status is ScanStatus.OK and proposal.imdb == "tt0062687" and proposal.year == 1968
     assert proposed_name(details, proposal.title, proposal.year, proposal.imdb).endswith("(1968) [imdbid-tt0062687]")
+
+
+def test_3d_videobestand_krijgt_3d_achter_de_titel(tmp_path: Path) -> None:
+    from media_tools.domain.target_names import three_d_title, video_stem_for_folder
+
+    assert movie_file_name("Avatar", 2009, "tt0499549", ".MKV", three_d=True) == "Avatar 3D (2009) [imdbid-tt0499549].mkv"
+    assert three_d_title("Avatar 3D") == "Avatar 3D" and three_d_title("Up") == "Up 3D"
+    name = "Avatar (2009) [imdbid-tt0499549]"
+    assert video_stem_for_folder(name, three_d=True) == "Avatar 3D (2009) [imdbid-tt0499549]"
+    # 3D-map: map zonder 3D, video met 3D = compleet
+    ok = _film(tmp_path, name, "Avatar 3D (2009) [imdbid-tt0499549].mkv")
+    assert inspect_folder("3d", name, str(ok), 1, list_entries).complete
+    # zelfde naam als de map is in 3D juist niet goed
+    old = _film(tmp_path / "b", name, name + ".mkv")
+    details = inspect_folder("3d", name, str(old), 1, list_entries)
+    assert details.problems == ("mediabestand heet anders dan de map",)
+    plan = rename_plan(details, "Avatar", 2009, "tt0499549")
+    assert [(s.what, s.new) for s in plan.steps] == [
+        ("map", name), ("bestand", "Avatar 3D (2009) [imdbid-tt0499549].mkv")]
+
+
+def test_bijbestanden_van_de_mediaplayer_gaan_mee(tmp_path: Path) -> None:
+    from media_tools.application.services.folder_details import companion_suffix
+
+    assert companion_suffix("Heat-poster.JPG", "Heat") == "-poster.jpg"
+    assert companion_suffix("Heat.nfo", "Heat") == ".nfo"
+    assert companion_suffix("Heat (1995).nfo", "Heat") is None  # meer dan een achtervoegsel
+    assert companion_suffix("Heat.1995.nfo", "Heat") is None
+    assert companion_suffix("Heatwave.nfo", "Heat") is None
+    path = _film(tmp_path, "Heat (1995)", "heat.mkv", "heat.nl.srt", "heat.nfo", "heat-fanart.jpg",
+                 "Heat (1995)-poster.jpg", "folder.jpg", "Thumbs.db", "desktop.ini")
+    details = inspect_folder("films", "Heat (1995)", str(path), 2, list_entries)
+    assert details.other_files == ("folder.jpg", "Heat (1995)-poster.jpg", "heat-fanart.jpg", "heat.nfo")
+    plan = rename_plan(details, "Heat", 1995, "tt0113277")
+    new = "Heat (1995) [imdbid-tt0113277]"
+    assert [(s.what, s.old, s.new) for s in plan.steps if s.what == "bijbestand"] == [
+        ("bijbestand", "Heat (1995)-poster.jpg", new + "-poster.jpg"),
+        ("bijbestand", "heat-fanart.jpg", new + "-fanart.jpg"),
+        ("bijbestand", "heat.nfo", new + ".nfo"),
+    ]
+    assert any("'folder.jpg'" in n and "blijft ongewijzigd" in n for n in plan.notes)

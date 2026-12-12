@@ -42,8 +42,11 @@ mediabestand. De naam is **rood** als map, mediabestand, jaartal of IMDb-ID niet
 zijn (doel: `Titel (Jaar) [imdbid-tt…]` voor map en videobestand, ook bij series),
 en anders groen. *Voorstel ophalen* zoekt bij de providers; bij meerdere mogelijkheden kies je uit
 een lijst met titel, jaar en IMDb-ID. *Hernoemen* (films en 3D) toont eerst een voorbeeld met
-vinkjes: map, videobestand en de ondertitels die bij het videobestand horen (taalcode en `.forced`
-blijven staan). Pas na *Hernoemen uitvoeren* wordt er iets gewijzigd: eerst volgt een hercontrole
+vinkjes: map, videobestand, de ondertitels die bij het videobestand horen (taalcode en `.forced`
+blijven staan) en bijbestanden van de mediaplayer die met de video- of mapnaam beginnen
+(`.nfo`, `-poster.jpg`, `-fanart.jpg`, ...; het achtervoegsel blijft staan). Andere bestanden
+(bijv. `folder.jpg`) blijven ongewijzigd. Bij 3D krijgt het videobestand `3D` achter de titel:
+`Avatar 3D (2009) [imdbid-tt0499549].mkv` (de map niet). Pas na *Hernoemen uitvoeren* wordt er iets gewijzigd: eerst volgt een hercontrole
 (bron nog aanwezig en ongewijzigd, doel bestaat niet: er wordt nooit overschreven), daarna de
 bestanden en als laatste de map. Mislukt een stap, dan worden de gedane stappen teruggezet. Elke actie
 komt in `rename-log.jsonl` in de app-map; *Bestand > Laatste hernoeming terugdraaien…* zet de laatste
