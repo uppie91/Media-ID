@@ -113,12 +113,23 @@ media-id scan films --csv films.csv        # alles, ook als CSV (puntkomma's, op
 media-id scan 3d --pad "D:\Test\3D"       # ander pad zonder config.json
 ```
 
-Het scannen is **alleen-lezen**: alleen mapnamen worden gelezen, er wordt niets hernoemd of geschreven. Uit elke
-mapnaam komen titel en jaar (ID's als `{imdb-tt…}` of `[tmdbid-…]` in de naam worden alleen gebruikt om mee te
-vergelijken), daarna wordt gezocht zoals bij `media-id query film`. Mappen zonder jaartal met daaronder mappen mét
-jaartal (bijv. `A-D\Avatar (2009)`) gelden als groeperingsmap. Status per map: `OK`, `LET OP` (afwijkend jaar,
-waarschuwing of geen jaartal), `KEUZE` (meerdere kandidaten), `NIET GEVONDEN`, `WIJKT AF` (ID in mapnaam klopt
-niet) of `FOUT` (map onleesbaar of provider onbereikbaar).
+Het scannen is **alleen-lezen**: alleen map- en bestandsnamen worden gelezen, nooit de inhoud, en er wordt niets
+hernoemd of geschreven. Hetzelfde mechanisme voor `films`, `3d` en `series`:
+
+- Een map met direct een videobestand (`.mkv`, `.mp4`, `.m2ts`, `.iso`, ...) of een `BDMV`/`VIDEO_TS`-map is een
+  filmmap (bij series: een seizoen). Daaronder wordt niet verder gekeken (Subs, Extras).
+- Andere mappen (genre, collectie, serie) worden doorzocht, tot `--diepte` niveaus (standaard 6). Een map met een
+  jaarbereik zoals `Action (1983 - 2026)` is altijd een genre-/collectiemap; video's daarin zijn losse bestanden.
+- Losse videobestanden worden op bestandsnaam opgezocht (opmerking "los bestand"); bij series worden ze overgeslagen.
+- Series: seizoensmappen (`Season 1`, `Seizoen 01`, `Series 1`, `Specials`, ...) horen bij de map erboven; die
+  serie-map wordt één regel met het aantal seizoenen.
+- Het jaarbereik in de naam van een genre-/collectiemap wordt vergeleken met de oudste en nieuwste jaartallen in de
+  namen eronder (tweede tabel).
+
+Uit elke naam komen titel en jaar (ID's als `{imdb-tt…}` of `[tmdbid-…]` worden alleen gebruikt om mee te
+vergelijken), daarna wordt gezocht zoals bij `media-id query film|serie`. Status per regel: `OK`, `LET OP`
+(afwijkend jaar, waarschuwing of geen jaartal), `KEUZE` (meerdere kandidaten), `NIET GEVONDEN`, `WIJKT AF` (ID in
+de naam klopt niet), `LEEG` (geen video's), `OVERGESLAGEN` of `FOUT` (onleesbaar, te diep of provider onbereikbaar).
 
 Extra regels: een aanduiding als `Episode VII` telt niet mee bij het vergelijken van titels. Bij 3D-films (`3D`/`SBS`
 in de naam of `scan 3d`) zonder jaartal worden eerst alleen kandidaten vanaf 2003 bekeken. Vindt de gewone zoekopdracht

@@ -91,10 +91,10 @@ def _parser() -> argparse.ArgumentParser:
                      help="pad: toon locaties; init: maak lege bestanden aan (overschrijft nooit); toon: ingevulde sleutels en mediapaden")
 
     sc = sub.add_parser("scan", help="scan mediamappen (alleen-lezen) en zoek per map de ID's")
-    sc.add_argument("soort", choices=["films", "3d"], help="welke paden uit config.json")
+    sc.add_argument("soort", choices=["films", "3d", "series"], help="welke paden uit config.json")
     sc.add_argument("--pad", action="append", help="scan dit pad in plaats van de paden uit config.json (mag vaker)")
-    sc.add_argument("--max", type=int, help="identificeer alleen de eerste N mappen (handig om te testen)")
-    sc.add_argument("--diepte", type=int, default=2, help="hoe diep groeperingsmappen (zonder jaartal) worden doorzocht (standaard 2)")
+    sc.add_argument("--max", type=int, help="zoek alleen de eerste N films/series op (handig om te testen)")
+    sc.add_argument("--diepte", type=int, default=6, help="hoe diep genre-/collectiemappen worden doorzocht (standaard 6)")
     sc.add_argument("--csv", help="schrijf de tabel ook naar dit CSV-bestand (puntkomma's, opent in Excel)")
     sc.add_argument("--json", action="store_true", help="uitvoer als JSON")
 
